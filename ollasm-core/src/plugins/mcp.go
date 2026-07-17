@@ -86,6 +86,8 @@ func (s *MCPServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 			"capabilities": map[string]any{
 				"tools":     true,
 				"resources": true,
+				"verify":    true,
+				"distill":   true,
 			},
 			"serverInfo": map[string]string{
 				"name":    s.name,
@@ -108,6 +110,62 @@ func (s *MCPServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.RUnlock()
 		resp.Result = map[string]any{"resources": resources}
+	case "tools/call":
+		var params struct {
+			Name   string          `json:"name"`
+			Args   json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			resp.Error = &struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}{Code: -32602, Message: "Invalid params"}
+			break
+		}
+
+		s.mu.RLock()
+		tool, exists := s.tools[params.Name]
+		s.mu.RUnlock()
+
+		if !exists {
+			resp.Error = &struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}{Code: -32601, Message: fmt.Sprintf("Tool not found: %s", params.Name)}
+			break
+		}
+
+		result := s.executeTool(tool, params.Args)
+		resp.Result = result
+	case "resources/read":
+		var params struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			resp.Error = &struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}{Code: -32602, Message: "Invalid params"}
+			break
+		}
+
+		s.mu.RLock()
+		resource, exists := s.resources[params.URI]
+		s.mu.RUnlock()
+
+		if !exists {
+			resp.Error = &struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}{Code: -32602, Message: fmt.Sprintf("Resource not found: %s", params.URI)}
+			break
+		}
+
+		resp.Result = map[string]any{
+			"contents": []map[string]any{
+				{"uri": resource.URI, "mimeType": resource.MimeType, "text": resource.Description},
+			},
+		}
 	default:
 		resp.Error = &struct {
 			Code    int    `json:"code"`
@@ -120,6 +178,60 @@ func (s *MCPServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
+}
+
+func (s *MCPServer) executeTool(tool Tool, args json.RawMessage) any {
+	switch tool.Name {
+	case "verify_fact":
+		var params struct {
+			Query   string   `json:"query"`
+			Sources []string `json:"sources,omitempty"`
+		}
+		if err := json.Unmarshal(args, &params); err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		if globalVerifier == nil {
+			return map[string]any{"error": "verifier not initialized"}
+		}
+		if params.Sources == nil {
+			params.Sources = defaultSources()
+		}
+		fact, passed, reason := globalVerifier.Verify(params.Query, params.Sources, nil)
+		return map[string]any{
+			"verified":   passed,
+			"reason":     reason,
+			"fact":       fact,
+		}
+
+	case "distill":
+		var params struct {
+			Content   string `json:"content"`
+			SourceURL string `json:"source_url,omitempty"`
+		}
+		if err := json.Unmarshal(args, &params); err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		if globalDistiller == nil {
+			return map[string]any{"error": "distiller not initialized"}
+		}
+		block := globalDistiller.Distill(params.Content, params.SourceURL)
+		return map[string]any{
+			"summary":       block.Summary,
+			"key_facts":     block.KeyFacts,
+			"entities":      block.Entities,
+			"semantic_hash": block.SemanticHash,
+			"token_count":   block.TokenCount,
+		}
+
+	case "infer", "quantize":
+		return map[string]any{
+			"status":  "not_implemented",
+			"message": fmt.Sprintf("tool %s requires C core integration", tool.Name),
+		}
+
+	default:
+		return map[string]any{"error": fmt.Sprintf("unknown tool: %s", tool.Name)}
+	}
 }
 
 func (s *MCPServer) Start(addr string) error {

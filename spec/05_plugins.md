@@ -9,10 +9,11 @@ The Go-based subsystem handles high-level external interactions:
 - API connectivity.
 
 ## 2. Cross-Verification Logic
-When the core reasoning engine (Rust/C) detects a knowledge conflict (e.g., conflicting facts in active nodes):
-1. **Multi-Source Fetching**: The Go plugin queries multiple independent external networks or official documentation sites.
-2. **Fact Cross-Referencing**: Instead of trusting a single website, the plugin compares statements across multiple independent URLs to seek consensus.
-3. **Logical Verification**: The plugin evaluates if the retrieved facts are logically consistent with existing core rules and known truths.
+When the core reasoning engine (Rust/C) detects a knowledge conflict (e.g., conflicting facts in active nodes), it invokes the Go plugin layer for validation:
+1. **Multi-Source Fetching**: The Go plugin queries multiple independent external networks, official databases, or publications.
+2. **Consensus Threshold Verification**: The plugin requires a minimum consensus threshold (e.g., $N$ independent, trusted domains confirming the fact) before registering the information as valid.
+3. **Foundation Node Mapping**: The distilled fact is cross-checked against **Immutable Foundation Nodes** in the QICF model (which represent core universal axioms and logical rules). If the fetched information contradicts a foundation node, it is discarded or flagged for manual verification.
+4. **Logical Consistency Checks**: The plugin uses surrounding knowledge schemas to confirm that the new data does not cause logical divergence in adjacent nodes.
 
 ## 3. Semantic Distillation & Write-Back
 - **Distillation**: The Go plugin extracts and distills the raw web pages or API payloads into a condensed semantic block of data.

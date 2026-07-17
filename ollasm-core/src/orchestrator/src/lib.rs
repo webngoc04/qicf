@@ -2,6 +2,10 @@
 
 use std::ffi::CStr;
 
+fn cstr<'a>(p: *const std::ffi::c_char) -> &'a str {
+    unsafe { CStr::from_ptr(p).to_str().unwrap_or("") }
+}
+
 mod ffi {
     use std::ffi::CString;
     use std::os::raw::{c_char, c_int, c_float, c_double, c_void, c_uchar, c_schar};
@@ -50,6 +54,7 @@ mod ffi {
         pub quant_type: olm_type,
         pub dims: [i64; 4],
         pub n_dims: u32,
+        pub checksum: u32,
         pub data_offset: u64,
         pub data_size: u64,
     }
@@ -68,11 +73,22 @@ mod ffi {
         pub fn qicf_get_version(ctx: *const c_void) -> u32;
         pub fn qicf_get_model_name(ctx: *const c_void) -> *const c_char;
         pub fn qicf_get_author(ctx: *const c_void) -> *const c_char;
+        pub fn qicf_get_created_at(ctx: *const c_void) -> u64;
         pub fn qicf_get_total_blocks(ctx: *const c_void) -> u64;
         pub fn qicf_get_total_nodes(ctx: *const c_void) -> u64;
         pub fn qicf_get_context_len(ctx: *const c_void) -> u32;
         pub fn qicf_get_embed_dim(ctx: *const c_void) -> u32;
         pub fn qicf_get_algo_flags(ctx: *const c_void) -> u64;
+        pub fn qicf_get_block_count(ctx: *const c_void) -> u64;
+        pub fn qicf_get_block(ctx: *const c_void, block_id: u64) -> qicf_block_info;
+        pub fn qicf_get_node_count(ctx: *const c_void) -> u64;
+        pub fn qicf_get_node(ctx: *const c_void, node_id: u64) -> qicf_node_info;
+        pub fn qicf_get_node_data_const(ctx: *const c_void, node_id: u64) -> *const c_void;
+        pub fn qicf_get_index_tree_root(ctx: *const c_void) -> u64;
+        pub fn qicf_find_block_by_name(ctx: *const c_void, name: *const c_char) -> i64;
+        pub fn qicf_find_block_by_tag(ctx: *const c_void, tag_hash: u64) -> i64;
+        pub fn qicf_find_node_by_tag(ctx: *const c_void, tag_hash: u64) -> i64;
+        pub fn qicf_find_node_by_coord(ctx: *const c_void, x: i32, y: i32, z: i32) -> i64;
 
         pub fn qicf_exec_init(path: *const c_char) -> *mut c_void;
         pub fn qicf_exec_free(ctx: *mut c_void);
@@ -80,6 +96,7 @@ mod ffi {
         pub fn qicf_exec_activate_shard(ctx: *mut c_void, block_id: u64) -> bool;
         pub fn qicf_exec_multi_threaded_run(ctx: *mut c_void) -> bool;
         pub fn qicf_exec_active_shard_count(ctx: *const c_void) -> i32;
+        pub fn qicf_exec_get_node_data(ctx: *const c_void, node_id: u64, out_size: *mut usize) -> *const c_void;
 
         pub fn qicf_conv_init(grid_scale: i32) -> *mut c_void;
         pub fn qicf_conv_free(ctx: *mut c_void);
@@ -93,6 +110,15 @@ mod ffi {
         pub fn qicf_vk_create_ray_query_pipeline(ctx: *mut c_void) -> bool;
         pub fn qicf_vk_create_dequant_pipeline(ctx: *mut c_void, quant_type: i32) -> bool;
         pub fn qicf_vk_create_matmul_pipeline(ctx: *mut c_void) -> bool;
+
+        pub fn qicf_cow_init(ctx: *mut c_void) -> *mut c_void;
+        pub fn qicf_cow_free(tc: *mut c_void);
+        pub fn qicf_cow_snapshot_node(tc: *mut c_void, node_id: u64) -> bool;
+        pub fn qicf_cow_write_node_data(tc: *mut c_void, node_id: u64, data: *const c_void, data_size: usize) -> bool;
+        pub fn qicf_cow_commit(tc: *mut c_void) -> bool;
+        pub fn qicf_cow_rollback(tc: *mut c_void) -> bool;
+        pub fn qicf_cow_verify_node(tc: *const c_void, node_id: u64) -> bool;
+        pub fn qicf_cow_active_snapshot_count(tc: *const c_void) -> u32;
     }
 }
 
@@ -101,26 +127,16 @@ pub struct OlmContext {
 }
 
 impl OlmContext {
-    pub fn new(inner: *mut std::ffi::c_void) -> Self {
-        Self { inner }
-    }
-
     pub fn load(path: &str) -> Result<Self, String> {
         let cpath = std::ffi::CString::new(path).map_err(|e| e.to_string())?;
-        let params = std::ptr::null();
-        let ctx = unsafe { ffi::olm_init_from_file(cpath.as_ptr(), params) };
-        if ctx.is_null() {
-            Err("Failed to load model".into())
-        } else {
-            Ok(Self { inner: ctx })
-        }
+        let ctx = unsafe { ffi::olm_init_from_file(cpath.as_ptr(), std::ptr::null()) };
+        if ctx.is_null() { Err("Failed to load model".into()) }
+        else { Ok(Self { inner: ctx }) }
     }
 }
 
 impl Drop for OlmContext {
-    fn drop(&mut self) {
-        unsafe { ffi::olm_free(self.inner); }
-    }
+    fn drop(&mut self) { unsafe { ffi::olm_free(self.inner); } }
 }
 
 pub struct QicfContext {
@@ -131,11 +147,8 @@ impl QicfContext {
     pub fn load(path: &str) -> Result<Self, String> {
         let cpath = std::ffi::CString::new(path).map_err(|e| e.to_string())?;
         let ctx = unsafe { ffi::qicf_init_from_file(cpath.as_ptr()) };
-        if ctx.is_null() {
-            Err("Failed to load QICF model".into())
-        } else {
-            Ok(Self { inner: ctx })
-        }
+        if ctx.is_null() { Err("Failed to load QICF model".into()) }
+        else { Ok(Self { inner: ctx }) }
     }
 
     pub fn version(&self) -> u32 {
@@ -143,10 +156,15 @@ impl QicfContext {
     }
 
     pub fn model_name(&self) -> &str {
-        unsafe {
-            CStr::from_ptr(ffi::qicf_get_model_name(self.inner as *const _))
-                .to_str().unwrap_or("")
-        }
+        cstr(unsafe { ffi::qicf_get_model_name(self.inner as *const _) })
+    }
+
+    pub fn author(&self) -> &str {
+        cstr(unsafe { ffi::qicf_get_author(self.inner as *const _) })
+    }
+
+    pub fn created_at(&self) -> u64 {
+        unsafe { ffi::qicf_get_created_at(self.inner as *const _) }
     }
 
     pub fn total_blocks(&self) -> u64 {
@@ -156,12 +174,72 @@ impl QicfContext {
     pub fn total_nodes(&self) -> u64 {
         unsafe { ffi::qicf_get_total_nodes(self.inner as *const _) }
     }
+
+    pub fn context_len(&self) -> u32 {
+        unsafe { ffi::qicf_get_context_len(self.inner as *const _) }
+    }
+
+    pub fn embed_dim(&self) -> u32 {
+        unsafe { ffi::qicf_get_embed_dim(self.inner as *const _) }
+    }
+
+    pub fn algo_flags(&self) -> u64 {
+        unsafe { ffi::qicf_get_algo_flags(self.inner as *const _) }
+    }
+
+    pub fn block_count(&self) -> u64 {
+        unsafe { ffi::qicf_get_block_count(self.inner as *const _) }
+    }
+
+    pub fn get_block(&self, block_id: u64) -> ffi::qicf_block_info {
+        unsafe { ffi::qicf_get_block(self.inner as *const _, block_id) }
+    }
+
+    pub fn node_count(&self) -> u64 {
+        unsafe { ffi::qicf_get_node_count(self.inner as *const _) }
+    }
+
+    pub fn get_node(&self, node_id: u64) -> ffi::qicf_node_info {
+        unsafe { ffi::qicf_get_node(self.inner as *const _, node_id) }
+    }
+
+    pub fn get_node_data(&self, node_id: u64) -> Option<&[u8]> {
+        unsafe {
+            let ptr = ffi::qicf_get_node_data_const(self.inner as *const _, node_id);
+            if ptr.is_null() { return None; }
+            let info = self.get_node(node_id);
+            Some(std::slice::from_raw_parts(ptr as *const u8, info.data_size as usize))
+        }
+    }
+
+    pub fn index_tree_root(&self) -> u64 {
+        unsafe { ffi::qicf_get_index_tree_root(self.inner as *const _) }
+    }
+
+    pub fn find_block_by_name(&self, name: &str) -> Option<u64> {
+        let cname = std::ffi::CString::new(name).ok()?;
+        let r = unsafe { ffi::qicf_find_block_by_name(self.inner as *const _, cname.as_ptr()) };
+        if r < 0 { None } else { Some(r as u64) }
+    }
+
+    pub fn find_block_by_tag(&self, tag: u64) -> Option<u64> {
+        let r = unsafe { ffi::qicf_find_block_by_tag(self.inner as *const _, tag) };
+        if r < 0 { None } else { Some(r as u64) }
+    }
+
+    pub fn find_node_by_tag(&self, tag: u64) -> Option<u64> {
+        let r = unsafe { ffi::qicf_find_node_by_tag(self.inner as *const _, tag) };
+        if r < 0 { None } else { Some(r as u64) }
+    }
+
+    pub fn find_node_by_coord(&self, x: i32, y: i32, z: i32) -> Option<u64> {
+        let r = unsafe { ffi::qicf_find_node_by_coord(self.inner as *const _, x, y, z) };
+        if r < 0 { None } else { Some(r as u64) }
+    }
 }
 
 impl Drop for QicfContext {
-    fn drop(&mut self) {
-        unsafe { ffi::qicf_free(self.inner); }
-    }
+    fn drop(&mut self) { unsafe { ffi::qicf_free(self.inner); } }
 }
 
 pub struct QicfExecContext {
@@ -172,11 +250,8 @@ impl QicfExecContext {
     pub fn new(path: &str) -> Result<Self, String> {
         let cpath = std::ffi::CString::new(path).map_err(|e| e.to_string())?;
         let ctx = unsafe { ffi::qicf_exec_init(cpath.as_ptr()) };
-        if ctx.is_null() {
-            Err("Failed to init execution context".into())
-        } else {
-            Ok(Self { inner: ctx })
-        }
+        if ctx.is_null() { Err("Failed to init execution context".into()) }
+        else { Ok(Self { inner: ctx }) }
     }
 
     pub fn decode_prompt(&self, tokens: &[i32]) -> bool {
@@ -194,12 +269,19 @@ impl QicfExecContext {
     pub fn active_shard_count(&self) -> i32 {
         unsafe { ffi::qicf_exec_active_shard_count(self.inner as *const _) }
     }
+
+    pub fn get_node_data(&self, node_id: u64) -> Option<&[u8]> {
+        unsafe {
+            let mut size: usize = 0;
+            let ptr = ffi::qicf_exec_get_node_data(self.inner as *const _, node_id, &mut size);
+            if ptr.is_null() { None }
+            else { Some(std::slice::from_raw_parts(ptr as *const u8, size)) }
+        }
+    }
 }
 
 impl Drop for QicfExecContext {
-    fn drop(&mut self) {
-        unsafe { ffi::qicf_exec_free(self.inner); }
-    }
+    fn drop(&mut self) { unsafe { ffi::qicf_exec_free(self.inner); } }
 }
 
 pub struct QicfConverter {
@@ -208,8 +290,7 @@ pub struct QicfConverter {
 
 impl QicfConverter {
     pub fn new(grid_scale: i32) -> Self {
-        let ctx = unsafe { ffi::qicf_conv_init(grid_scale) };
-        Self { inner: ctx }
+        Self { inner: unsafe { ffi::qicf_conv_init(grid_scale) } }
     }
 
     pub fn write_qicf(&self, path: &str) -> bool {
@@ -219,9 +300,48 @@ impl QicfConverter {
 }
 
 impl Drop for QicfConverter {
-    fn drop(&mut self) {
-        unsafe { ffi::qicf_conv_free(self.inner); }
+    fn drop(&mut self) { unsafe { ffi::qicf_conv_free(self.inner); } }
+}
+
+pub struct QicfCowTrainingContext {
+    inner: *mut std::ffi::c_void,
+    _qicf_ctx: *mut std::ffi::c_void,
+}
+
+impl QicfCowTrainingContext {
+    pub fn new(qicf_ctx: &QicfContext) -> Option<Self> {
+        let tc = unsafe { ffi::qicf_cow_init(qicf_ctx.inner) };
+        if tc.is_null() { None }
+        else { Some(Self { inner: tc, _qicf_ctx: qicf_ctx.inner }) }
     }
+
+    pub fn snapshot_node(&self, node_id: u64) -> bool {
+        unsafe { ffi::qicf_cow_snapshot_node(self.inner, node_id) }
+    }
+
+    pub fn write_node_data(&self, node_id: u64, data: &[u8]) -> bool {
+        unsafe { ffi::qicf_cow_write_node_data(self.inner, node_id, data.as_ptr() as *const _, data.len()) }
+    }
+
+    pub fn commit(&self) -> bool {
+        unsafe { ffi::qicf_cow_commit(self.inner) }
+    }
+
+    pub fn rollback(&self) -> bool {
+        unsafe { ffi::qicf_cow_rollback(self.inner) }
+    }
+
+    pub fn verify_node(&self, node_id: u64) -> bool {
+        unsafe { ffi::qicf_cow_verify_node(self.inner as *const _, node_id) }
+    }
+
+    pub fn active_snapshot_count(&self) -> u32 {
+        unsafe { ffi::qicf_cow_active_snapshot_count(self.inner as *const _) }
+    }
+}
+
+impl Drop for QicfCowTrainingContext {
+    fn drop(&mut self) { unsafe { ffi::qicf_cow_free(self.inner); } }
 }
 
 pub struct QicfVkContext {
@@ -231,11 +351,7 @@ pub struct QicfVkContext {
 impl QicfVkContext {
     pub fn new() -> Option<Self> {
         let ctx = unsafe { ffi::qicf_vk_init() };
-        if ctx.is_null() {
-            None
-        } else {
-            Some(Self { inner: ctx })
-        }
+        if ctx.is_null() { None } else { Some(Self { inner: ctx }) }
     }
 
     pub fn is_ray_query_supported(&self) -> bool {
@@ -255,8 +371,8 @@ impl QicfVkContext {
         unsafe { ffi::qicf_vk_create_ray_query_pipeline(self.inner) }
     }
 
-    pub fn create_dequant_pipeline(&self, quant_type: ffi::olm_type) -> bool {
-        unsafe { ffi::qicf_vk_create_dequant_pipeline(self.inner, quant_type as i32) }
+    pub fn create_dequant_pipeline(&self, qt: ffi::olm_type) -> bool {
+        unsafe { ffi::qicf_vk_create_dequant_pipeline(self.inner, qt as i32) }
     }
 
     pub fn create_matmul_pipeline(&self) -> bool {
@@ -265,23 +381,72 @@ impl QicfVkContext {
 }
 
 impl Drop for QicfVkContext {
-    fn drop(&mut self) {
-        unsafe { ffi::qicf_vk_free(self.inner); }
-    }
+    fn drop(&mut self) { unsafe { ffi::qicf_vk_free(self.inner); } }
 }
+
+pub mod server;
+pub use server::{start_server, ServerConfig};
 
 pub struct Quantizer;
 
 impl Quantizer {
     pub fn type_name(t: ffi::olm_type) -> &'static str {
-        unsafe {
-            CStr::from_ptr(ffi::olm_type_name(t)).to_str().unwrap_or("unknown")
-        }
+        cstr(unsafe { ffi::olm_type_name(t) })
     }
 
     pub fn type_size(t: ffi::olm_type) -> usize {
         unsafe { ffi::olm_type_size(t) }
     }
+
+    pub fn type_nelements(t: ffi::olm_type) -> i64 {
+        unsafe { ffi::olm_type_nelements(t) }
+    }
+}
+
+const FLAG_ROUTE_SEMANTIC: u64 = 1 << 0;
+const FLAG_ROUTE_SPATIAL: u64 = 1 << 1;
+const FLAG_ROUTE_HYBRID: u64 = 1 << 2;
+const FLAG_ADAPTIVE_QUANT: u64 = 1 << 3;
+const FLAG_COW_TRAINING: u64 = 1 << 4;
+
+fn flag_name(flag: u64) -> &'static str {
+    if flag == FLAG_ROUTE_SEMANTIC { "ROUTE_SEMANTIC" }
+    else if flag == FLAG_ROUTE_SPATIAL { "ROUTE_SPATIAL" }
+    else if flag == FLAG_ROUTE_HYBRID { "ROUTE_HYBRID" }
+    else if flag == FLAG_ADAPTIVE_QUANT { "ADAPTIVE_QUANT" }
+    else if flag == FLAG_COW_TRAINING { "COW_TRAINING" }
+    else { "UNKNOWN" }
+}
+
+pub fn describe_algo_flags(flags: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    for i in 0..64 {
+        let bit = 1u64 << i;
+        if flags & bit != 0 {
+            out.push(flag_name(bit).to_string());
+        }
+    }
+    out
+}
+
+pub fn block_name(info: &ffi::qicf_block_info) -> String {
+    let bytes: Vec<u8> = info.name.iter()
+        .take_while(|&&b| b != 0)
+        .map(|&b| b as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).to_string()
+}
+
+pub fn block_desc(info: &ffi::qicf_block_info) -> String {
+    let bytes: Vec<u8> = info.description.iter()
+        .take_while(|&&b| b != 0)
+        .map(|&b| b as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).to_string()
+}
+
+pub fn quant_type_name(t: ffi::olm_type) -> &'static str {
+    Quantizer::type_name(t)
 }
 
 #[cfg(test)]
@@ -303,6 +468,6 @@ mod tests {
     #[test]
     fn test_qicf_converter_create() {
         let conv = QicfConverter::new(1000);
-        let result = conv.write_qicf("/tmp/test_conv.qicf");
+        let _result = conv.write_qicf("/tmp/test_conv.qicf");
     }
 }

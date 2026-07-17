@@ -43,3 +43,6 @@ To make implementation easy for modular development, the specs are split into se
 - **[Part 4: Copy-on-Write (CoW) & Live-Training](file:///home/furina/.openclaw/workspace/ollasm-core/spec/04_cow_training.md)**
 - **[Part 5: Go Plugins & Verification Engine](file:///home/furina/.openclaw/workspace/ollasm-core/spec/05_plugins.md)**
 - **[Part 6: User & Developer Interfaces](file:///home/furina/.openclaw/workspace/ollasm-core/spec/06_interfaces.md)**
+
+## License
+This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. Refer to the LICENSE file for full details.

@@ -10,5 +10,10 @@ This document outlines the versioning, backup, and dynamic update protocols that
 To prevent corrupting the active model during training ("bricking" the model):
 - **Pre-Write Snapshotting**: Before any modification to a Core Knowledge Node occurs, the system creates a lightweight snapshot of the target node.
 - **Physical Allocation**: The updated weights are written to a new offset in the file, leaving the original node intact.
-- **Atomic Pointer Flipping**: Once the training step completes and passes local checksum checks, the index tree leaf pointer is atomically updated to the new offset.
-- **Rollback Mechanism**: If the training step fails, diverges, or crashes, the system discards the new offset and keeps pointing to the snapshot version, ensuring absolute model stability.
+- **Atomic Pointer Flipping**: Once the training step completes successfully and passes checksum validation, the index table pointers are atomically flipped to reference the new node location.
+- **Rollback Mechanism**: If a training loop fails, crashes, or diverges ("bricks"), the orchestrator performs an instantaneous rollback to the pre-training snapshot version, ensuring absolute model integrity.
+
+## 3. Logical Conflict Proofing
+When the Reasoning Engine identifies a knowledge conflict within the active network, it verifies correctness through a dual-mechanism verification:
+1. **Sub-Inference Consistency**: The engine executes a localized sub-inference loop. Using adjacent knowledge nodes as anchors, it tests the logical compatibility of the conflicting node under the current scenario.
+2. **Vector Energy Mapping**: The system measures the vector distance and activation energy of the node's connections in the 3D grid. A conflict is mathematically proven if the vector alignment or activation energy falls below the context-compatibility threshold.
