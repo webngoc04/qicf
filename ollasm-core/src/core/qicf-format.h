@@ -57,11 +57,38 @@ struct qicf_node_info {
     enum olm_type quant_type;
     int64_t  dims[QICF_MAX_DIMS];
     uint32_t n_dims;
+    uint32_t checksum;
     uint64_t data_offset;
     uint64_t data_size;
 };
 
-struct qicf_context;
+#define QICF_NODE_CHECKSUM_SEED 0xBADC0FFE
+
+uint32_t qicf_node_checksum(const void *data, size_t data_size);
+
+struct qicf_block_entry;
+struct qicf_index_tree_node;
+
+struct qicf_node_entry {
+    struct qicf_node_info info;
+    uint64_t file_data_offset;
+    void *data;
+    size_t data_capacity;
+};
+
+struct qicf_context {
+    struct qicf_header header;
+    struct qicf_node_entry *nodes;
+    uint64_t n_nodes;
+    uint64_t nodes_capacity;
+    struct qicf_block_entry *blocks;
+    uint64_t n_blocks;
+    uint64_t blocks_capacity;
+    struct qicf_index_tree_node *tree_nodes;
+    uint64_t n_tree_nodes;
+    uint64_t tree_capacity;
+    size_t alignment;
+};
 
 struct qicf_context *qicf_init_empty(void);
 struct qicf_context *qicf_init_from_file(const char *fname);

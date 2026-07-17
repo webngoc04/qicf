@@ -3,9 +3,9 @@ AS = gcc
 CFLAGS = -O3 -march=native -mtune=native -flto -ffast-math -fomit-frame-pointer
 CFLAGS += -Wall -Wextra -Wpedantic -std=c11
 CFLAGS += -I.
-LDFLAGS = -lm
+LDFLAGS = -lm $(shell pkg-config --libs vulkan 2>/dev/null || echo "-lvulkan")
 
-SRCS = ollasm-quants.c ollasm-format.c ollasm-tensor.c olm_cpu.c qicf-format.c
+SRCS = ollasm-quants.c ollasm-format.c ollasm-tensor.c olm_cpu.c qicf-format.c qicf-exec.c qicf-converter.c qicf-vk.c qicf-cow.c
 
 # Auto-detect host architecture for assembly kernels
 UNAME_M := $(shell uname -m)
@@ -22,7 +22,7 @@ endif
 OBJS = $(SRCS:.c=.o) $(ASM_SRCS:.S=.o)
 TARGET = libollasm-core.a
 
-TEST_SRCS = test_quants.c test_tensor.c test_qicf.c
+TEST_SRCS = test_quants.c test_tensor.c test_qicf.c test_qicf_vk.c test_cow.c
 TEST_BINS = $(TEST_SRCS:.c=)
 
 all: $(TARGET)
@@ -52,10 +52,18 @@ test_tensor: test_tensor.c $(TARGET)
 test_qicf: test_qicf.c $(TARGET)
 	$(CC) $(CFLAGS) -o $@ test_qicf.c -L. -lollasm-core $(LDFLAGS)
 
-check: test_quants test_tensor test_qicf
+test_cow: test_cow.c $(TARGET)
+	$(CC) $(CFLAGS) -o $@ test_cow.c -L. -lollasm-core $(LDFLAGS)
+
+test_qicf_vk: test_qicf_vk.c $(TARGET)
+	$(CC) $(CFLAGS) -o $@ test_qicf_vk.c -L. -lollasm-core $(LDFLAGS)
+
+check: test_quants test_tensor test_qicf test_cow test_qicf_vk
 	./test_quants
 	./test_tensor
 	./test_qicf
+	./test_cow
+	./test_qicf_vk
 
 clean:
 	rm -f $(OBJS) $(TARGET) *.o $(TEST_BINS)

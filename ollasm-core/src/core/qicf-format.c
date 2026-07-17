@@ -12,32 +12,12 @@ struct qicf_block_entry {
     uint64_t node_count;
 };
 
-struct qicf_node_entry {
-    struct qicf_node_info info;
-    void *data;
-    size_t data_capacity;
-};
-
 struct qicf_index_tree_node {
     uint64_t is_leaf;
     uint64_t key_count;
     uint64_t keys[QICF_INDEX_TREE_ORDER - 1];
     uint64_t values[QICF_INDEX_TREE_ORDER - 1];
     uint64_t children[QICF_INDEX_TREE_ORDER];
-};
-
-struct qicf_context {
-    struct qicf_header header;
-    struct qicf_block_entry *blocks;
-    uint64_t n_blocks;
-    uint64_t blocks_capacity;
-    struct qicf_node_entry *nodes;
-    uint64_t n_nodes;
-    uint64_t nodes_capacity;
-    struct qicf_index_tree_node *tree_nodes;
-    uint64_t n_tree_nodes;
-    uint64_t tree_capacity;
-    size_t alignment;
 };
 
 static void qicf_header_init(struct qicf_header *h) {
@@ -58,6 +38,17 @@ static int qicf_coord_compare(const struct qicf_coord *a, const struct qicf_coor
     if (a->x != b->x) return (a->x > b->x) - (a->x < b->x);
     if (a->y != b->y) return (a->y > b->y) - (a->y < b->y);
     return (a->z > b->z) - (a->z < b->z);
+}
+
+uint32_t qicf_node_checksum(const void *data, size_t data_size) {
+    uint32_t h = QICF_NODE_CHECKSUM_SEED;
+    const uint8_t *p = (const uint8_t *)data;
+    for (size_t i = 0; i < data_size; i++) {
+        h ^= p[i];
+        h *= 0x85EBCA6B;
+        h ^= h >> 16;
+    }
+    return h;
 }
 
 
@@ -188,6 +179,8 @@ uint64_t qicf_add_node(struct qicf_context *ctx, uint64_t block_id,
     entry->info = *node;
     entry->info.data_size = data_size;
     entry->info.data_offset = 0;
+    entry->file_data_offset = 0;
+    entry->info.checksum = (data_size > 0 && data) ? qicf_node_checksum(data, data_size) : 0;
     if (data_size > 0 && data) {
         entry->data = malloc(data_size);
         if (entry->data) {
@@ -231,7 +224,7 @@ struct qicf_node_info qicf_get_node(const struct qicf_context *ctx, uint64_t nod
         return empty;
     }
     struct qicf_node_info info = ctx->nodes[node_id].info;
-    info.data_offset = (uint64_t)(uintptr_t)ctx->nodes[node_id].data;
+    info.data_offset = ctx->nodes[node_id].file_data_offset;
     info.data_size = ctx->nodes[node_id].data_capacity;
     return info;
 }
@@ -398,6 +391,7 @@ static bool qicf_write_nodes(struct qicf_writer *w,
         uint32_t qt = (uint32_t)nodes[i].info.quant_type;
         if (fwrite(&qt, sizeof(uint32_t), 1, w->file) != 1) return false;
         if (fwrite(&nodes[i].info.n_dims, sizeof(uint32_t), 1, w->file) != 1) return false;
+        if (fwrite(&nodes[i].info.checksum, sizeof(uint32_t), 1, w->file) != 1) return false;
         for (uint32_t d = 0; d < QICF_MAX_DIMS; d++) {
             int64_t dim = (d < nodes[i].info.n_dims) ? nodes[i].info.dims[d] : 0;
             if (fwrite(&dim, sizeof(int64_t), 1, w->file) != 1) return false;
@@ -406,7 +400,7 @@ static bool qicf_write_nodes(struct qicf_writer *w,
         if (fwrite(&placeholder, sizeof(uint64_t), 1, w->file) != 1) return false;
         if (fwrite(&nodes[i].info.data_size, sizeof(uint64_t), 1, w->file) != 1) return false;
         w->offset += sizeof(struct qicf_coord) + sizeof(uint64_t) +
-                     sizeof(uint32_t) * 2 + QICF_MAX_DIMS * sizeof(int64_t) +
+                     sizeof(uint32_t) * 3 + QICF_MAX_DIMS * sizeof(int64_t) +
                      sizeof(uint64_t) * 2;
     }
     return true;
@@ -457,13 +451,13 @@ static bool qicf_write_node_data(struct qicf_writer *w,
 static bool qicf_patch_node_offsets(FILE *file, const uint64_t *data_offsets,
                                      uint64_t n_nodes, size_t nodes_start_offset) {
     size_t node_entry_size = sizeof(struct qicf_coord) + sizeof(uint64_t) +
-                             sizeof(uint32_t) * 2 + QICF_MAX_DIMS * sizeof(int64_t) +
+                             sizeof(uint32_t) * 3 + QICF_MAX_DIMS * sizeof(int64_t) +
                              sizeof(uint64_t) * 2;
     for (uint64_t i = 0; i < n_nodes; i++) {
-        // data_offset is at: nodes_start_offset + i * node_entry_size + coord(12) + tag_hash(8) + quant_type(4) + n_dims(4) + dims(32) = 60 bytes from start
+        // data_offset is at: nodes_start_offset + i * node_entry_size + coord(12) + tag_hash(8) + quant_type(4) + n_dims(4) + checksum(4) + dims(32) = 64 bytes from start
         size_t offset_pos = nodes_start_offset + i * node_entry_size +
                             sizeof(struct qicf_coord) + sizeof(uint64_t) +
-                            sizeof(uint32_t) * 2 + QICF_MAX_DIMS * sizeof(int64_t);
+                            sizeof(uint32_t) * 3 + QICF_MAX_DIMS * sizeof(int64_t);
         if (fseek(file, (long)offset_pos, SEEK_SET) != 0) return false;
         if (fwrite(&data_offsets[i], sizeof(uint64_t), 1, file) != 1) return false;
     }
@@ -641,71 +635,28 @@ struct qicf_context *qicf_init_from_buffer(const void *data, size_t size) {
             ctx->nodes[i].info.tag_hash = qicf_read_u64(&r);
             ctx->nodes[i].info.quant_type = (enum olm_type)qicf_read_u32(&r);
             ctx->nodes[i].info.n_dims = qicf_read_u32(&r);
+            ctx->nodes[i].info.checksum = qicf_read_u32(&r);
             for (uint32_t d = 0; d < QICF_MAX_DIMS; d++) {
                 ctx->nodes[i].info.dims[d] = (int64_t)qicf_read_u64(&r);
             }
-            ctx->nodes[i].info.data_offset = qicf_read_u64(&r);
+            ctx->nodes[i].file_data_offset = qicf_read_u64(&r);
             ctx->nodes[i].info.data_size = qicf_read_u64(&r);
         }
         ctx->n_nodes = n_nodes;
-
-        // Read weight data for each node
-        // First, compute where data starts: after tree section
-        // For now, we skip ahead past the tree to read data
-        // We'll come back and read data after parsing the tree
     }
 
     // Align before tree
     size_t node_end = QICF_PAD(r.offset, ctx->alignment);
     r.offset = node_end;
 
-    // Read tree nodes - we need to figure out how many there are
-    // Since we don't know tree size beforehand, we'll walk the tree
-    // Tree root offset stored in header
-    // The tree was written linearly, so we need to compute size
-    // For now, scan to the end of tree to find data section
-
-    // Tree is variable sized, but we know it's the last section before data.
-    // The raw data starts after tree. We can't easily determine tree size
-    // without walking it. Let's store tree nodes count in the tree itself
-    // by scanning forward.
-
-    // Alternative: store a tree_size field. But we didn't include one.
-    // Let's walk the tree to count nodes, reading from the file offset
-    // where we know the tree starts.
-
-    // Actually, the easiest approach: the tree was written in one linear block.
-    // After the tree comes the data section. We can identify the tree block
-    // as everything from tree_start to data_start. But data_start is after tree.
-    // We don't know data_start without tree_size. But we can use the node
-    // data_offsets to figure this out since node[0].data_offset is the data_start.
-
-    if (r.offset <= size) {
-        // Data section starts at the first node's data_offset
-        // We don't know it yet because we haven't read the tree.
-        // But the tree is at r.offset. Let's read the tree linearly
-        // by assuming tree nodes are contiguous until data section.
-    }
-
     ctx->n_tree_nodes = 0;
-    free(ctx->tree_nodes);
     ctx->tree_nodes = NULL;
     ctx->tree_capacity = 0;
 
-    // We'll skip tree reading for now in the buffer reader
-    // and just read the data section after the tree.
-    // The tree nodes are not critical for weight data access.
-
-    // For simplicity, read data after finding where it starts.
-    // Find data start from first node's data_offset if available
+    // Read weight data using stored file offsets
     if (n_nodes > 0) {
-        // We already read data_offset for each node from the serialized data
-        // These are the file offsets. The earliest data_offset is the start
-        // of the data section.
-        uint64_t data_start = size;
         for (uint64_t i = 0; i < n_nodes; i++) {
-            uint64_t off = ctx->nodes[i].info.data_offset;
-            if (off > 0 && off < data_start) data_start = off;
+            uint64_t off = ctx->nodes[i].file_data_offset;
             size_t dsize = ctx->nodes[i].info.data_size;
             if (off > 0 && dsize > 0 && off + dsize <= size) {
                 ctx->nodes[i].data = malloc(dsize);
