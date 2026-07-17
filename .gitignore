@@ -1,0 +1,24 @@
+# Build artifacts
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+
+# Executables
+test_cow
+test_qicf
+test_qicf_vk
+test_quants
+test_tensor
+
+# Rust build
+ollasm-core/src/orchestrator/target/
+ollasm-core/src/orchestrator/Cargo.lock
+
+# SPIR-V compiled shaders
+ollasm-core/src/kernels/glsl/*.spv
+
+# OS
+.DS_Store
+Thumbs.db
