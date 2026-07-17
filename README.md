@@ -44,6 +44,7 @@ To make implementation easy for modular development, the specs are split into se
 - **[Part 4: Copy-on-Write (CoW) & Live-Training](spec/04_cow_training.md)**
 - **[Part 5: Go Plugins & Verification Engine](spec/05_plugins.md)**
 - **[Part 6: User & Developer Interfaces](spec/06_interfaces.md)**
+- **[Part 7: Design Decisions & Implementation Guidelines](spec/07_design_decisions.md)**
 
 ## License
 This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. Refer to the LICENSE file for full details.

@@ -141,7 +141,7 @@ static VkPhysicalDevice pick_physical_device(VkInstance instance, bool *out_ray_
     return selected;
 }
 
-static VkDevice create_device(VkPhysicalDevice phys_dev, uint32_t *out_queue_family) {
+static VkDevice create_device(VkPhysicalDevice phys_dev, uint32_t *out_queue_family, bool has_ray_query, bool has_float16) {
     uint32_t count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(phys_dev, &count, NULL);
     VkQueueFamilyProperties *qfams = malloc(count * sizeof(VkQueueFamilyProperties));
@@ -167,41 +167,59 @@ static VkDevice create_device(VkPhysicalDevice phys_dev, uint32_t *out_queue_fam
         .pQueuePriorities = &priority,
     };
 
-    const char *exts[] = {
-        VK_KHR_RAY_QUERY_EXTENSION_NAME,
-        VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-        VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
-        VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME,
-        VK_KHR_16BIT_STORAGE_EXTENSION_NAME,
-    };
-    uint32_t num_exts = sizeof(exts) / sizeof(exts[0]);
+    const char *exts[10];
+    uint32_t num_exts = 0;
+    if (has_ray_query) {
+        exts[num_exts++] = VK_KHR_RAY_QUERY_EXTENSION_NAME;
+        exts[num_exts++] = VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
+        exts[num_exts++] = VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
+    }
+    if (has_float16) {
+        exts[num_exts++] = VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME;
+        exts[num_exts++] = VK_KHR_16BIT_STORAGE_EXTENSION_NAME;
+    }
+
+    void *next_ptr = NULL;
 
     VkPhysicalDeviceRayQueryFeaturesKHR ray_features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
         .rayQuery = VK_TRUE,
+        .pNext = next_ptr,
     };
+    if (has_ray_query) {
+        next_ptr = &ray_features;
+    }
 
     VkPhysicalDeviceAccelerationStructureFeaturesKHR as_features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR,
         .accelerationStructure = VK_TRUE,
-        .pNext = &ray_features,
+        .pNext = next_ptr,
     };
+    if (has_ray_query) {
+        next_ptr = &as_features;
+    }
 
     VkPhysicalDeviceShaderFloat16Int8Features float16_features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES,
         .shaderFloat16 = VK_TRUE,
-        .pNext = &as_features,
+        .pNext = next_ptr,
     };
+    if (has_float16) {
+        next_ptr = &float16_features;
+    }
 
     VkPhysicalDevice16BitStorageFeatures storage16_features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES,
         .storageBuffer16BitAccess = VK_TRUE,
-        .pNext = &float16_features,
+        .pNext = next_ptr,
     };
+    if (has_float16) {
+        next_ptr = &storage16_features;
+    }
 
     VkPhysicalDeviceFeatures2 feats2 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-        .pNext = &storage16_features,
+        .pNext = next_ptr,
         .features = {
             .shaderInt64 = VK_TRUE,
             .shaderFloat64 = VK_TRUE,
@@ -307,7 +325,14 @@ static bool qicf_vk_create_buffer(struct qicf_vk_context *ctx, size_t size,
     out->size = size;
 
     if (props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
-        vkMapMemory(ctx->device, out->mem, 0, size, 0, &out->mapped);
+        VkResult map_res = vkMapMemory(ctx->device, out->mem, 0, VK_WHOLE_SIZE, 0, &out->mapped);
+        printf("DEBUG: vkMapMemory: res=%d, mapped=%p, size=%zu\n", map_res, out->mapped, size);
+        if (map_res != VK_SUCCESS) {
+            vkDestroyBuffer(ctx->device, out->buf, NULL);
+            vkFreeMemory(ctx->device, out->mem, NULL);
+            out->mapped = NULL;
+            return false;
+        }
     } else {
         out->mapped = NULL;
     }
@@ -340,7 +365,7 @@ struct qicf_vk_context *qicf_vk_init(void) {
         return NULL;
     }
 
-    ctx->device = create_device(ctx->phys_dev, &ctx->queue_family);
+    ctx->device = create_device(ctx->phys_dev, &ctx->queue_family, ctx->has_ray_query, ctx->has_float16);
     if (!ctx->device) {
         vkDestroyInstance(ctx->instance, NULL);
         free(ctx);
@@ -543,8 +568,8 @@ static void qicf_vk_update_descriptors(struct qicf_vk_context *ctx,
                                         uint32_t num_bindings,
                                         VkBuffer *buffers)
 {
-    VkWriteDescriptorSet writes[QICF_VK_MAX_DESCRIPTORS];
-    VkDescriptorBufferInfo buf_infos[QICF_VK_MAX_DESCRIPTORS];
+    VkWriteDescriptorSet writes[QICF_VK_MAX_DESCRIPTORS] = {0};
+    VkDescriptorBufferInfo buf_infos[QICF_VK_MAX_DESCRIPTORS] = {0};
 
     for (uint32_t i = 0; i < num_bindings; i++) {
         buf_infos[i].buffer = buffers[i];
