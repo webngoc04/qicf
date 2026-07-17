@@ -1,0 +1,87 @@
+#version 450 core
+#extension GL_KHR_shader_subgroup : enable
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer Input {
+    uint data[];
+} input_buf;
+
+layout(std430, binding = 1) restrict buffer Output {
+    float data[];
+} output_buf;
+
+layout(push_constant) uniform Params {
+    uint num_blocks;
+    uint output_offset;
+} params;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= params.num_blocks << 1) return;
+
+    uint block_idx = gid >> 1;
+    uint half = gid & 1u;
+
+    uint block_byte = block_idx * 34u;
+    uint addr = block_byte >> 2;
+    uint skew = block_byte & 3u;
+
+    uint w0 = input_buf.data[addr];
+    uint w1 = input_buf.data[addr + 1u];
+    uint w2 = input_buf.data[addr + 2u];
+    uint w3 = input_buf.data[addr + 3u];
+    uint w4 = input_buf.data[addr + 4u];
+    uint w5 = input_buf.data[addr + 5u];
+    uint w6 = input_buf.data[addr + 6u];
+    uint w7 = input_buf.data[addr + 7u];
+    uint w8 = input_buf.data[addr + 8u];
+
+    uint d_raw = (w0 >> (skew << 3)) & 0xFFFFu;
+    float d = unpackHalf2x16(d_raw | (d_raw << 16u)).x;
+
+    uint qs_byte = block_byte + 2u + (half << 4);
+    uint qs_addr = qs_byte >> 2;
+    uint qs_skew = qs_byte & 3u;
+    uint ss = qs_skew << 3;
+
+    uvec4 qs;
+    if (qs_skew == 0u) {
+        qs.x = input_buf.data[qs_addr];
+        qs.y = input_buf.data[qs_addr + 1u];
+        qs.z = input_buf.data[qs_addr + 2u];
+        qs.w = input_buf.data[qs_addr + 3u];
+    } else {
+        qs.x = input_buf.data[qs_addr] >> ss;
+        qs.y = input_buf.data[qs_addr + 1u] >> ss;
+        qs.z = input_buf.data[qs_addr + 2u] >> ss;
+        qs.w = input_buf.data[qs_addr + 3u] >> ss;
+        qs.x |= input_buf.data[qs_addr + 1u] << (32u - ss);
+        qs.y |= input_buf.data[qs_addr + 2u] << (32u - ss);
+        qs.z |= input_buf.data[qs_addr + 3u] << (32u - ss);
+        qs.w |= input_buf.data[qs_addr + 4u] << (32u - ss);
+    }
+
+    uint out_idx = block_idx * 32u + (half << 4) + params.output_offset;
+
+    for (uint i = 0u; i < 4u; i++) {
+        uint b = (qs.x >> (i << 3)) & 0xFFu;
+        int q0 = int(b);
+        output_buf.data[out_idx + i] = float((q0 << 24) >> 24) * d;
+    }
+    for (uint i = 0u; i < 4u; i++) {
+        uint b = (qs.y >> (i << 3)) & 0xFFu;
+        int q0 = int(b);
+        output_buf.data[out_idx + 4u + i] = float((q0 << 24) >> 24) * d;
+    }
+    for (uint i = 0u; i < 4u; i++) {
+        uint b = (qs.z >> (i << 3)) & 0xFFu;
+        int q0 = int(b);
+        output_buf.data[out_idx + 8u + i] = float((q0 << 24) >> 24) * d;
+    }
+    for (uint i = 0u; i < 4u; i++) {
+        uint b = (qs.w >> (i << 3)) & 0xFFu;
+        int q0 = int(b);
+        output_buf.data[out_idx + 12u + i] = float((q0 << 24) >> 24) * d;
+    }
+}

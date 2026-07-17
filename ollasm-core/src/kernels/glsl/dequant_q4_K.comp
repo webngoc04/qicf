@@ -1,0 +1,78 @@
+#version 450 core
+#extension GL_KHR_shader_subgroup : enable
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer Input {
+    uint data[];
+} input_buf;
+
+layout(std430, binding = 1) restrict buffer Output {
+    float data[];
+} output_buf;
+
+layout(push_constant) uniform Params {
+    uint num_blocks;
+    uint output_offset;
+} params;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint threads_per_block = 16u;
+    if (gid >= params.num_blocks * threads_per_block) return;
+
+    uint block_idx = gid >> 4;
+    uint tid = gid & 15u;
+    uint sb = tid >> 1;
+    uint sh = tid & 1u;
+
+    uint block_byte = block_idx * 144u;
+    uint base = block_byte >> 2;
+
+    uint dm = input_buf.data[base];
+    float d = unpackHalf2x16(dm).x;
+    float dmin = unpackHalf2x16(dm >> 16u).x;
+
+    uint sc_offset = block_byte + 4u;
+    uint sc_addr = sc_offset >> 2;
+    uint sc_shift = (sc_offset & 3u) << 3;
+    uint sc_word = input_buf.data[sc_addr] >> sc_shift;
+    if (sc_shift > 0u)
+        sc_word |= input_buf.data[sc_addr + 1u] << (32u - sc_shift);
+
+    uint is = sb >> 1;
+    uint ip = (sb & 1u) << 2;
+    uint sc_byte = (sc_word >> (is << 3)) & 0xFFu;
+    uint sc4 = (sc_byte >> ip) & 0xFu;
+    uint sm4 = (sc_byte >> (ip + 2u)) & 0xFu;
+    float sf = d * float(int(sc4) - 8);
+    float mf = dmin * float(int(sm4) - 8);
+
+    uint qs_byte = block_byte + 16u + sb * 16u + sh * 8u;
+    uint qs_addr = qs_byte >> 2;
+    uint qs_shift = (qs_byte & 3u) << 3;
+
+    uvec2 qs;
+    if (qs_shift == 0u) {
+        qs.x = input_buf.data[qs_addr];
+        qs.y = input_buf.data[qs_addr + 1u];
+    } else {
+        qs.x = input_buf.data[qs_addr] >> qs_shift;
+        qs.y = input_buf.data[qs_addr + 1u] >> qs_shift;
+        qs.x |= input_buf.data[qs_addr + 1u] << (32u - qs_shift);
+        qs.y |= input_buf.data[qs_addr + 2u] << (32u - qs_shift);
+    }
+
+    uint out_idx = block_idx * 256u + sb * 32u + sh * 16u + params.output_offset;
+
+    for (uint i = 0u; i < 4u; i++) {
+        uint b = (qs.x >> (i << 3)) & 0xFFu;
+        output_buf.data[out_idx + (i << 1)] = float(b & 0xFu) * sf + mf;
+        output_buf.data[out_idx + (i << 1) + 1u] = float((b >> 4) & 0xFu) * sf + mf;
+    }
+    for (uint i = 0u; i < 4u; i++) {
+        uint b = (qs.y >> (i << 3)) & 0xFFu;
+        output_buf.data[out_idx + 8u + (i << 1)] = float(b & 0xFu) * sf + mf;
+        output_buf.data[out_idx + 8u + (i << 1) + 1u] = float((b >> 4) & 0xFu) * sf + mf;
+    }
+}

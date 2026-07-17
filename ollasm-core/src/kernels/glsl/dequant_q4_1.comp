@@ -1,0 +1,50 @@
+#version 450 core
+#extension GL_KHR_shader_subgroup : enable
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer Input {
+    uint data[];
+} input_buf;
+
+layout(std430, binding = 1) restrict buffer Output {
+    float data[];
+} output_buf;
+
+layout(push_constant) uniform Params {
+    uint num_blocks;
+    uint output_offset;
+} params;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= params.num_blocks << 1) return;
+
+    uint block_idx = gid >> 1;
+    uint half = gid & 1u;
+
+    uint block_byte = block_idx * 20u;
+    uint addr = block_byte >> 2;
+
+    uint dm = input_buf.data[addr];
+    float d = unpackHalf2x16(dm).x;
+    float m = unpackHalf2x16(dm >> 16u).x;
+
+    uvec2 qs = uvec2(
+        input_buf.data[addr + 1u + (half << 1)],
+        input_buf.data[addr + 2u + (half << 1)]
+    );
+
+    uint out_idx = block_idx * 32u + (half << 4) + params.output_offset;
+
+    for (uint i = 0u; i < 4u; i++) {
+        uint byte = (qs.x >> (i << 3)) & 0xFFu;
+        output_buf.data[out_idx + (i << 1)] = float(byte & 0xFu) * d + m;
+        output_buf.data[out_idx + (i << 1) + 1u] = float((byte >> 4) & 0xFu) * d + m;
+    }
+    for (uint i = 0u; i < 4u; i++) {
+        uint byte = (qs.y >> (i << 3)) & 0xFFu;
+        output_buf.data[out_idx + 8u + (i << 1)] = float(byte & 0xFu) * d + m;
+        output_buf.data[out_idx + 8u + (i << 1) + 1u] = float((byte >> 4) & 0xFu) * d + m;
+    }
+}

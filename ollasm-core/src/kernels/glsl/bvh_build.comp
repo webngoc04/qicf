@@ -1,6 +1,8 @@
 #version 460 core
 #extension GL_EXT_shader_explicit_arithmetic_types : enable
 #extension GL_EXT_scalar_block_layout : enable
+#extension GL_KHR_shader_subgroup : enable
+#extension GL_KHR_shader_subgroup_arithmetic : enable
 
 layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 
@@ -34,7 +36,7 @@ layout(std430, binding = 1) buffer BVHOutput {
     BVHNode nodes[];
 } bvh_out;
 
-layout(std430, binding = 2) buffer NodeCount {
+layout(std430, binding = 2) coherent buffer NodeCount {
     uint total_nodes;
 } node_counter;
 
@@ -47,180 +49,198 @@ layout(push_constant) uniform BVHParams {
 
 shared AABB shared_bounds[256];
 shared uint  shared_ids[256];
-shared uint  shared_atomic_counter;
+shared uint  shared_morton[256];
+shared uint  shared_atomic;
 
 uint encode_morton(vec3 center, uint grid_res) {
     uvec3 u = uvec3(clamp(center * 100.0, vec3(0.0), vec3(float(grid_res) - 1.0)));
-
-    uint code = 0;
+    uint code = 0u;
     for (int i = 0; i < 10; i++) {
-        code |= ((u.x >> i) & 1u) << (3 * i);
-        code |= ((u.y >> i) & 1u) << (3 * i + 1);
-        code |= ((u.z >> i) & 1u) << (3 * i + 2);
+        uint bi = uint(i);
+        code |= ((u.x >> i) & 1u) << (3u * bi);
+        code |= ((u.y >> i) & 1u) << (3u * bi + 1u);
+        code |= ((u.z >> i) & 1u) << (3u * bi + 2u);
     }
     return code;
 }
 
 AABB merge_aabb(AABB a, AABB b) {
-    AABB result;
-    result.min = min(a.min, b.min);
-    result.max = max(a.max, b.max);
-    return result;
+    AABB r;
+    r.min = min(a.min, b.min);
+    r.max = max(a.max, b.max);
+    return r;
 }
 
 float aabb_surface_area(AABB box) {
-    vec3 extent = box.max - box.min;
-    return 2.0 * (extent.x * extent.y + extent.y * extent.z + extent.z * extent.x);
+    vec3 ext = box.max - box.min;
+    return 2.0 * (ext.x * ext.y + ext.y * ext.z + ext.z * ext.x);
 }
 
-uint build_bvh_leaf(uint block_idx) {
-    uint node_idx = atomicAdd(node_counter.total_nodes, 1);
-
-    bvh_out.nodes[node_idx].bounds = input_blocks.blocks[block_idx].bounds;
-    bvh_out.nodes[node_idx].left_child = 0xFFFFFFFF;
-    bvh_out.nodes[node_idx].right_child = 0xFFFFFFFF;
-    bvh_out.nodes[node_idx].block_id = input_blocks.blocks[block_idx].block_id;
-    bvh_out.nodes[node_idx].primitive_count = input_blocks.blocks[block_idx].node_count;
-    bvh_out.nodes[node_idx].first_primitive = input_blocks.blocks[block_idx].node_offset;
-    bvh_out.nodes[node_idx].is_leaf = 1;
-
-    return node_idx;
+uint build_leaf(uint block_idx) {
+    uint nidx = atomicAdd(node_counter.total_nodes, 1);
+    bvh_out.nodes[nidx].bounds = input_blocks.blocks[block_idx].bounds;
+    bvh_out.nodes[nidx].left_child = 0xFFFFFFFF;
+    bvh_out.nodes[nidx].right_child = 0xFFFFFFFF;
+    bvh_out.nodes[nidx].block_id = input_blocks.blocks[block_idx].block_id;
+    bvh_out.nodes[nidx].primitive_count = input_blocks.blocks[block_idx].node_count;
+    bvh_out.nodes[nidx].first_primitive = input_blocks.blocks[block_idx].node_offset;
+    bvh_out.nodes[nidx].is_leaf = 1u;
+    return nidx;
 }
 
-uint build_bvh_internal(uint left_idx, uint right_idx) {
-    uint node_idx = atomicAdd(node_counter.total_nodes, 1);
-
-    bvh_out.nodes[node_idx].bounds = merge_aabb(
+uint build_internal(uint left_idx, uint right_idx) {
+    uint nidx = atomicAdd(node_counter.total_nodes, 1);
+    bvh_out.nodes[nidx].bounds = merge_aabb(
         bvh_out.nodes[left_idx].bounds,
         bvh_out.nodes[right_idx].bounds);
-    bvh_out.nodes[node_idx].left_child = left_idx;
-    bvh_out.nodes[node_idx].right_child = right_idx;
-    bvh_out.nodes[node_idx].block_id = 0xFFFFFFFF;
-    bvh_out.nodes[node_idx].primitive_count = 0;
-    bvh_out.nodes[node_idx].first_primitive = 0;
-    bvh_out.nodes[node_idx].is_leaf = 0;
-
-    return node_idx;
+    bvh_out.nodes[nidx].left_child = left_idx;
+    bvh_out.nodes[nidx].right_child = right_idx;
+    bvh_out.nodes[nidx].block_id = 0xFFFFFFFF;
+    bvh_out.nodes[nidx].primitive_count = 0u;
+    bvh_out.nodes[nidx].first_primitive = 0u;
+    bvh_out.nodes[nidx].is_leaf = 0u;
+    return nidx;
 }
 
 void main() {
     uint gtid = gl_GlobalInvocationID.x;
+    uint lid = gl_LocalInvocationID.x;
 
-    if (gtid == 0) {
-        shared_atomic_counter = 0;
-        node_counter.total_nodes = 0;
+    if (lid == 0u) {
+        shared_atomic = 0u;
+        node_counter.total_nodes = 0u;
     }
     barrier();
 
     if (gtid >= params.num_blocks) return;
 
-    uint local_id = gl_LocalInvocationID.x;
-    shared_bounds[local_id] = input_blocks.blocks[gtid].bounds;
-    shared_ids[local_id] = gtid;
+    shared_bounds[lid] = input_blocks.blocks[gtid].bounds;
+    vec3 center = (shared_bounds[lid].min + shared_bounds[lid].max) * 0.5;
+    shared_morton[lid] = encode_morton(center, 1024u);
+    shared_ids[lid] = gtid;
     barrier();
 
-    for (uint stride = 1; stride < gl_WorkGroupSize.x; stride *= 2) {
-        if (local_id % (2 * stride) == 0 && local_id + stride < gl_WorkGroupSize.x) {
-            uint idx_a = shared_ids[local_id];
-            uint idx_b = shared_ids[local_id + stride];
-            shared_bounds[local_id] = merge_aabb(shared_bounds[local_id], shared_bounds[local_id + stride]);
-            shared_ids[local_id] = min(idx_a, idx_b);
-        }
-        barrier();
+    AABB bound = shared_bounds[lid];
+    for (uint off = gl_SubgroupSize >> 1; off > 0u; off >>= 1) {
+        AABB other = subgroupShuffle(bound, gl_SubgroupInvocationID ^ off);
+        bound.min = min(bound.min, other.min);
+        bound.max = max(bound.max, other.max);
     }
-
-    if (gtid >= params.num_blocks) return;
-
-    uint leaf_idx = build_bvh_leaf(gtid);
+    if (gl_SubgroupInvocationID == 0u) {
+        shared_bounds[gl_SubgroupID] = bound;
+    }
     barrier();
 
-    if (gtid == 0) {
-        uint grid_res = 1024;
-        uint sorted_order[256];
+    uint n = params.num_blocks;
+    uint m = 1u;
+    while (m < n) m <<= 1;
 
-        for (uint i = 0; i < params.num_blocks; i++) {
-            sorted_order[i] = i;
-        }
-
-        for (uint i = 0; i < params.num_blocks; i++) {
-            for (uint j = i + 1; j < params.num_blocks; j++) {
-                vec3 ci = (input_blocks.blocks[i].bounds.min + input_blocks.blocks[i].bounds.max) * 0.5;
-                vec3 cj = (input_blocks.blocks[j].bounds.min + input_blocks.blocks[j].bounds.max) * 0.5;
-                uint mi = encode_morton(ci, grid_res);
-                uint mj = encode_morton(cj, grid_res);
-                if (mi > mj) {
-                    uint tmp = sorted_order[i];
-                    sorted_order[i] = sorted_order[j];
-                    sorted_order[j] = tmp;
+    for (uint k = 1u; k <= m; k <<= 1) {
+        for (uint j = k >> 1; j > 0u; j >>= 1) {
+            uint ixj = lid ^ j;
+            if (ixj < n && lid < n) {
+                bool dir = (lid & k) == 0u;
+                bool swap = dir
+                    ? (shared_morton[lid] > shared_morton[ixj])
+                    : (shared_morton[lid] < shared_morton[ixj]);
+                if (swap) {
+                    uint tmp = shared_morton[lid];
+                    shared_morton[lid] = shared_morton[ixj];
+                    shared_morton[ixj] = tmp;
+                    tmp = shared_ids[lid];
+                    shared_ids[lid] = shared_ids[ixj];
+                    shared_ids[ixj] = tmp;
+                    AABB tb = shared_bounds[lid];
+                    shared_bounds[lid] = shared_bounds[ixj];
+                    shared_bounds[ixj] = tb;
                 }
             }
+            barrier();
         }
+    }
 
-        struct Range {
-            uint start;
-            uint end;
-        };
+    uint leaf_idx = build_leaf(gtid);
+    barrier();
+
+    if (lid == 0u) {
+        struct Range { uint start; uint end; };
         Range ranges[64];
-        uint range_count = 1;
-        ranges[0].start = 0;
-        ranges[0].end = params.num_blocks;
+        uint rc = 1u;
+        ranges[0].start = 0u;
+        ranges[0].end = n;
 
-        while (range_count > 0 && node_counter.total_nodes < 4096) {
-            Range r = ranges[--range_count];
+        while (rc > 0u && node_counter.total_nodes < 4096u) {
+            Range r = ranges[--rc];
 
-            if (r.end - r.start == 1) {
-                uint bi = sorted_order[r.start];
-                build_bvh_leaf(bi);
+            if (r.end - r.start == 1u) {
                 continue;
             }
 
-            uint split = r.start;
-            uint best_cost = 0xFFFFFFFF;
-            for (uint s = r.start + 1; s < r.end; s++) {
-                AABB left_box = input_blocks.blocks[sorted_order[r.start]].bounds;
-                AABB right_box = input_blocks.blocks[sorted_order[s]].bounds;
-
-                for (uint i = r.start; i < s; i++)
-                    left_box = merge_aabb(left_box, input_blocks.blocks[sorted_order[i]].bounds);
-                for (uint i = s; i < r.end; i++)
-                    right_box = merge_aabb(right_box, input_blocks.blocks[sorted_order[i]].bounds);
-
+            uint best_split = r.start + 1u;
+            float best_cost_val = 1.0e30;
+            for (uint s = r.start + 1u; s < r.end; s++) {
+                AABB left_box = shared_bounds[r.start];
+                for (uint i = r.start + 1u; i < s; i++)
+                    left_box = merge_aabb(left_box, shared_bounds[i]);
+                AABB right_box = shared_bounds[s];
+                for (uint i = s + 1u; i < r.end; i++)
+                    right_box = merge_aabb(right_box, shared_bounds[i]);
                 float left_area = aabb_surface_area(left_box);
                 float right_area = aabb_surface_area(right_box);
                 float total_area = aabb_surface_area(merge_aabb(left_box, right_box));
-
                 float cost = params.cost_traversal +
-                    (left_area / total_area) * (s - r.start) * params.cost_intersection +
-                    (right_area / total_area) * (r.end - s) * params.cost_intersection;
-
-                uint cost_int = uint(cost * 1000.0);
-                if (cost_int < best_cost) {
-                    best_cost = cost_int;
-                    split = s;
+                    (left_area / total_area) * float(s - r.start) * params.cost_intersection +
+                    (right_area / total_area) * float(r.end - s) * params.cost_intersection;
+                if (cost < best_cost_val) {
+                    best_cost_val = cost;
+                    best_split = s;
                 }
             }
 
-            uint saved_count = atomicAdd(node_counter.total_nodes, 1);
+            uint nidx = atomicAdd(node_counter.total_nodes, 1);
+            AABB left_box = shared_bounds[r.start];
+            for (uint i = r.start + 1u; i < best_split; i++)
+                left_box = merge_aabb(left_box, shared_bounds[i]);
+            AABB right_box = shared_bounds[best_split];
+            for (uint i = best_split + 1u; i < r.end; i++)
+                right_box = merge_aabb(right_box, shared_bounds[i]);
 
-            bvh_out.nodes[saved_count].is_leaf = 0;
-            bvh_out.nodes[saved_count].block_id = 0xFFFFFFFF;
-            bvh_out.nodes[saved_count].primitive_count = 0;
-            bvh_out.nodes[saved_count].first_primitive = 0;
+            bvh_out.nodes[nidx].bounds = merge_aabb(left_box, right_box);
+            bvh_out.nodes[nidx].left_child = shared_ids[r.start];
+            bvh_out.nodes[nidx].right_child = shared_ids[best_split];
+            bvh_out.nodes[nidx].block_id = 0xFFFFFFFF;
+            bvh_out.nodes[nidx].primitive_count = 0u;
+            bvh_out.nodes[nidx].first_primitive = 0u;
+            bvh_out.nodes[nidx].is_leaf = 0u;
 
-            AABB left_box = input_blocks.blocks[sorted_order[r.start]].bounds;
-            for (uint i = r.start; i < split; i++)
-                left_box = merge_aabb(left_box, input_blocks.blocks[sorted_order[i]].bounds);
-            AABB right_box = input_blocks.blocks[sorted_order[split]].bounds;
-            for (uint i = split; i < r.end; i++)
-                right_box = merge_aabb(right_box, input_blocks.blocks[sorted_order[i]].bounds);
-
-            bvh_out.nodes[saved_count].bounds = merge_aabb(left_box, right_box);
-
-            ranges[range_count].start = split;
-            ranges[range_count].end = r.end;
-            ranges[range_count + 1].start = r.start;
-            ranges[range_count + 1].end = split;
-            range_count += 2;
+            if (best_split - r.start > 1u) {
+                ranges[rc].start = r.start;
+                ranges[rc].end = best_split;
+                rc++;
+            } else {
+                uint out_idx = atomicAdd(node_counter.total_nodes, 1);
+                bvh_out.nodes[out_idx].bounds = shared_bounds[r.start];
+                bvh_out.nodes[out_idx].left_child = 0xFFFFFFFF;
+                bvh_out.nodes[out_idx].right_child = 0xFFFFFFFF;
+                bvh_out.nodes[out_idx].block_id = shared_ids[r.start];
+                bvh_out.nodes[out_idx].primitive_count = input_blocks.blocks[shared_ids[r.start]].node_count;
+                bvh_out.nodes[out_idx].first_primitive = input_blocks.blocks[shared_ids[r.start]].node_offset;
+                bvh_out.nodes[out_idx].is_leaf = 1u;
+            }
+            if (r.end - best_split > 1u) {
+                ranges[rc].start = best_split;
+                ranges[rc].end = r.end;
+                rc++;
+            } else {
+                uint out_idx = atomicAdd(node_counter.total_nodes, 1);
+                bvh_out.nodes[out_idx].bounds = shared_bounds[best_split];
+                bvh_out.nodes[out_idx].left_child = 0xFFFFFFFF;
+                bvh_out.nodes[out_idx].right_child = 0xFFFFFFFF;
+                bvh_out.nodes[out_idx].block_id = shared_ids[best_split];
+                bvh_out.nodes[out_idx].primitive_count = input_blocks.blocks[shared_ids[best_split]].node_count;
+                bvh_out.nodes[out_idx].first_primitive = input_blocks.blocks[shared_ids[best_split]].node_offset;
+                bvh_out.nodes[out_idx].is_leaf = 1u;
+            }
         }
     }
 }

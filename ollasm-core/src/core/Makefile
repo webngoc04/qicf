@@ -31,6 +31,33 @@ $(TARGET): $(OBJS)
 	ar rcs $@ $^
 
 # Architecture-specific assembly compilation rules
+../kernels/asm/x86/matmul_sse.o: ../kernels/asm/x86/matmul_sse.S
+	$(AS) -c $< -o $@ -msse2 -mf16c
+
+../kernels/asm/x86/matmul_avx.o: ../kernels/asm/x86/matmul_avx.S
+	$(AS) -c $< -o $@ -mavx -mf16c
+
+../kernels/asm/x86/matmul_fma4.o: ../kernels/asm/x86/matmul_fma4.S
+	$(AS) -c $< -o $@ -mavx -mfma4
+
+../kernels/asm/x86/matmul_avx2.o: ../kernels/asm/x86/matmul_avx2.S
+	$(AS) -c $< -o $@ -mavx2 -mf16c -mfma
+
+../kernels/asm/x86/matmul_avx2_fma_16x6.o: ../kernels/asm/x86/matmul_avx2_fma_16x6.S
+	$(AS) -c $< -o $@ -mavx2 -mf16c -mfma
+
+../kernels/asm/x86/matmul_avx512.o: ../kernels/asm/x86/matmul_avx512.S
+	$(AS) -c $< -o $@ -mavx512f -mavx512cd -mf16c
+
+../kernels/asm/x86/dot_q4_0_sse.o: ../kernels/asm/x86/dot_q4_0_sse.S
+	$(AS) -c $< -o $@ -msse4.1
+
+../kernels/asm/x86/dot_q4_0.o: ../kernels/asm/x86/dot_q4_0.S
+	$(AS) -c $< -o $@ -mavx2 -mf16c
+
+../kernels/asm/x86/dot_q4_0_avx512.o: ../kernels/asm/x86/dot_q4_0_avx512.S
+	$(AS) -c $< -o $@ -mavx512f -mavx512bw
+
 ../kernels/asm/x86/%.o: ../kernels/asm/x86/%.S
 	$(AS) -c $< -o $@ -mavx2 -mf16c
 
