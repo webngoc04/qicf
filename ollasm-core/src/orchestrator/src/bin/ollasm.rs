@@ -299,7 +299,7 @@ fn cmd_serve(model: Option<&std::path::Path>, host: &str, port: u16) {
     println!("Endpoints:");
     println!("  GET  /health");
     println!("  GET  /v1/models");
-    println!("  POST /v1/chat/completions");
+    println!("  POST /v1/chat/completions  (set stream=true for SSE)");
     let config = ollasm_orchestrator::ServerConfig { model_path };
     let rt = tokio::runtime::Runtime::new().expect("Failed to create runtime");
     rt.block_on(async {

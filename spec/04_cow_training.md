@@ -1,6 +1,6 @@
 # QICF Spec Part 4: Copy-on-Write (CoW) & Live-Training Rollbacks
 
-This document outlines the versioning, backup, and dynamic update protocols that allow **olllasm** to safely perform online training/fine-tuning during inference without corrupting the model.
+This document outlines the versioning, backup, and dynamic update protocols that allow **ollasm** to safely perform online training/fine-tuning during inference without corrupting the model.
 
 ## 1. Dynamic Live-Training & Micro-Checksums
 - **Dynamic Updates**: The model can update weights dynamically at runtime (inference and learning happen concurrently).

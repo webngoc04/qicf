@@ -1,9 +1,9 @@
 # QICF Spec Part 1: Project Overview & Architecture
 
-This document provides a high-level overview of the **olllasm** project and its core design principles.
+This document provides a high-level overview of the **ollasm** project and its core design principles.
 
 ## Core Vision
-Rather than incrementally modifying GGUF, **olllasm** introduces a completely new architecture designed to change the fundamentals of local model operation, solving all inherent limitations and bottlenecks of the GGUF format by supporting non-linear and multi-dimensional execution pathways.
+Rather than incrementally modifying GGUF, **ollasm** introduces a completely new architecture designed to change the fundamentals of local model operation, solving all inherent limitations and bottlenecks of the GGUF format by supporting non-linear and multi-dimensional execution pathways.
 
 ## Technical Stack & Component Roles
 To achieve maximum performance, portability, and ultimate control over the execution stack, the project is built completely from scratch with **zero external dependencies**:
@@ -34,5 +34,5 @@ ollasm-core/
     └── plugins/       # Go codebase - MCP plugins and future extensions
 
 ## License
-This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. This ensures that any network-accessible service using the olllasm runtime must make its source code available, preserving the open-source spirit of the project.
+This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. This ensures that any network-accessible service using the ollasm runtime must make its source code available, preserving the open-source spirit of the project.
 ```

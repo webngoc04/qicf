@@ -1,6 +1,6 @@
 # QICF Spec Part 3: Execution Model & Vulkan Ray-Traced Activation
 
-This document specifies the execution model of the **olllasm** runtime, detail how weights are mapped, and how GPU hardware ray-tracing (Vulkan API) is utilized to route activations.
+This document specifies the execution model of the **ollasm** runtime, detail how weights are mapped, and how GPU hardware ray-tracing (Vulkan API) is utilized to route activations.
 
 ## 1. Memory Mapping & Modular Execution Pipeline
 1. **CPU Decoder**: When a prompt/query is received, the CPU decodes the initial tokens.

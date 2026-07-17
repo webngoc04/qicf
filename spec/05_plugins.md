@@ -1,6 +1,6 @@
 # QICF Spec Part 5: Go Plugins & Dynamic Verification Engine
 
-This document defines the interface and verification protocols of the Go-based plugin system in **olllasm**.
+This document defines the interface and verification protocols of the Go-based plugin system in **ollasm**.
 
 ## 1. Role of Go Plugins
 The Go-based subsystem handles high-level external interactions:

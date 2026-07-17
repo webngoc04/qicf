@@ -1,12 +1,11 @@
 use axum::{
     extract::State,
     http::StatusCode,
-    response::{sse::Event, Json, Sse},
+    response::Json,
     routing::{get, post},
     Router,
 };
 use serde::{Deserialize, Serialize};
-use std::convert::Infallible;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -151,7 +150,7 @@ async fn list_models(State(st): State<AppState>) -> Json<ListModelsResponse> {
 async fn chat_completion(
     State(st): State<AppState>,
     Json(req): Json<ChatRequest>,
-) -> Result<Json<ChatResponse>, StatusCode> {
+) -> Json<ChatResponse> {
     let prompt = create_prompt(&req.messages);
     let token_count = prompt.len() as u32;
     let max_tokens = req.max_tokens.unwrap_or(256);
@@ -162,7 +161,7 @@ async fn chat_completion(
         None => "[ollasm] No model loaded. Start server with --model <path>".into(),
     };
 
-    Ok(Json(ChatResponse {
+    Json(ChatResponse {
         id: format!("chatcmpl-{:x}", rand_id()),
         object: "chat.completion".into(),
         created: std::time::SystemTime::now()
@@ -180,38 +179,7 @@ async fn chat_completion(
             completion_tokens: 1,
             total_tokens: token_count + 1,
         },
-    }))
-}
-
-async fn chat_completion_stream(
-    State(st): State<AppState>,
-    Json(req): Json<ChatRequest>,
-) -> Result<Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>, StatusCode> {
-    let prompt = create_prompt(&req.messages);
-    let max_tokens = req.max_tokens.unwrap_or(256);
-    let model_path = st.config.model_path.clone();
-
-    let reply = match &model_path {
-        Some(path) => run_inference(path, &prompt, max_tokens)
-            .unwrap_or_else(|e| format!("[ollasm error: {e}]")),
-        None => "[ollasm] No model loaded".into(),
-    };
-
-    let stream = async_stream::stream! {
-        let chunk1 = format!(
-            r#"{{"id":"chatcmpl-{:x}","object":"chat.completion.chunk","choices":[{{"index":0,"delta":{{"role":"assistant","content":{}}}}},"finish_reason":null}}]}}"#,
-            rand_id(), serde_json::to_string(&reply).unwrap_or_default()
-        );
-        yield Ok(Event::default().data(chunk1));
-
-        let final_chunk = format!(
-            r#"{{"id":"chatcmpl-{:x}","object":"chat.completion.chunk","choices":[{{"index":0,"delta":{{}},"finish_reason":"stop"}}]}}"#,
-            rand_id()
-        );
-        yield Ok(Event::default().data(final_chunk));
-    };
-
-    Ok(Sse::new(stream))
+    })
 }
 
 fn rand_id() -> u64 {
@@ -228,7 +196,6 @@ pub async fn start_server(config: ServerConfig) {
         .route("/health", get(health))
         .route("/v1/models", get(list_models))
         .route("/v1/chat/completions", post(chat_completion))
-        .route("/v1/chat/completions-stream", post(chat_completion_stream))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state);
 
