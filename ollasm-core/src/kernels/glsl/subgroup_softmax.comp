@@ -1,0 +1,41 @@
+#version 450 core
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_ballot : enable
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer Input { float data[]; } inp;
+layout(std430, binding = 1) restrict buffer Output { float data[]; } out_buf;
+
+layout(push_constant) uniform SoftmaxParams {
+    uint rows;
+    uint cols;
+    float temperature;
+} params;
+
+void main() {
+    uint row = gl_GlobalInvocationID.x;
+    if (row >= params.rows) return;
+
+    uint lane = gl_SubgroupInvocationID;
+    uint sub_size = gl_SubgroupSize;
+
+    float max_val = -1e10;
+    for (uint c = lane; c < params.cols; c += sub_size) {
+        float v = inp.data[row * params.cols + c] / params.temperature;
+        max_val = max(max_val, v);
+    }
+    max_val = subgroupMax(max_val);
+
+    float sum_exp = 0.0;
+    for (uint c = lane; c < params.cols; c += sub_size) {
+        float v = inp.data[row * params.cols + c] / params.temperature;
+        sum_exp += exp(v - max_val);
+    }
+    sum_exp = subgroupAdd(sum_exp);
+
+    for (uint c = lane; c < params.cols; c += sub_size) {
+        float v = inp.data[row * params.cols + c] / params.temperature;
+        out_buf.data[row * params.cols + c] = exp(v - max_val) / sum_exp;
+    }
+}

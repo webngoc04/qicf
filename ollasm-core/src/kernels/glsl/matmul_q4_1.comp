@@ -1,0 +1,76 @@
+#version 450 core
+#extension GL_KHR_shader_subgroup : enable
+
+layout(local_size_x = 32, local_size_y = 32, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer MatA { uint data_a[]; } mat_a;
+layout(std430, binding = 1) readonly restrict buffer MatB { uint data_b[]; } mat_b;
+layout(std430, binding = 2) restrict buffer MatC { float data_c[]; } mat_c;
+
+layout(push_constant) uniform MatMulParams {
+    uint M, N, K, lda, ldb, ldc;
+} params;
+
+shared float tile_A[32][32];
+shared float tile_B[32][32];
+
+float load_q4_1(uint block_idx, uint elem) {
+    uint block_byte = block_idx * 20u;
+    uint addr = block_byte >> 2;
+    uint shift = (block_byte & 3u) << 3;
+    uint w = mat_a.data_a[addr];
+    uint d_bits = (w >> shift) & 0xFFFFu;
+    float d = unpackHalf2x16(d_bits | (d_bits << 16u)).x;
+    uint nb = block_byte + 2u;
+    uint na = nb >> 2;
+    uint ns = (nb & 3u) << 3;
+    uint w2 = mat_a.data_a[na];
+    uint m_bits = (w2 >> ns) & 0xFFFFu;
+    float m = unpackHalf2x16(m_bits | (m_bits << 16u)).x;
+    uint qb = block_byte + 4u + (elem >> 1);
+    uint qa = qb >> 2;
+    uint qs = (qb & 3u) << 3;
+    uint b = mat_a.data_a[qa] >> qs;
+    uint nib = (elem & 1u) == 0u ? (b & 0xFu) : ((b >> 4) & 0xFu);
+    return float(int(nib)) * d + m;
+}
+
+float load_q8_0(uint block_idx, uint elem) {
+    uint block_byte = block_idx * 34u;
+    uint addr = block_byte >> 2;
+    uint shift = (block_byte & 3u) << 3;
+    uint w = mat_b.data_b[addr];
+    uint d_bits = (w >> shift) & 0xFFFFu;
+    float d = unpackHalf2x16(d_bits | (d_bits << 16u)).x;
+    uint nb = block_byte + 2u + elem;
+    uint na = nb >> 2;
+    uint ns = (nb & 3u) << 3;
+    uint b = mat_b.data_b[na] >> ns;
+    int q = int(b & 0xFFu);
+    return float((q << 24) >> 24) * d;
+}
+
+void main() {
+    uint tx = gl_LocalInvocationID.x;
+    uint ty = gl_LocalInvocationID.y;
+    uint row = gl_GlobalInvocationID.y;
+    uint col = gl_GlobalInvocationID.x;
+    float sum = 0.0;
+    uint numTiles = (params.K + 31u) / 32u;
+    uint kBlocks = params.K / 32u;
+    for (uint t = 0u; t < numTiles; t++) {
+        uint kBase = t * 32u;
+        float a_val = (kBase + tx < params.K)
+            ? load_q4_1(row * kBlocks + (kBase + tx) / 32u, (kBase + tx) & 31u) : 0.0;
+        float b_val = (kBase + ty < params.K)
+            ? load_q8_0(col * kBlocks + (kBase + ty) / 32u, (kBase + ty) & 31u) : 0.0;
+        tile_A[ty][tx] = a_val;
+        tile_B[ty][tx] = b_val;
+        barrier();
+        for (uint k = 0u; k < 32u; k++)
+            sum += tile_A[ty][k] * tile_B[k][tx];
+        barrier();
+    }
+    if (row < params.M && col < params.N)
+        mat_c.data_c[row * params.ldc + col] = sum;
+}

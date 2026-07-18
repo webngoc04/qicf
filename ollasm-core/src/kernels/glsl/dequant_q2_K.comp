@@ -1,0 +1,79 @@
+#version 450 core
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer Input { uint data[]; } input_buf;
+layout(std430, binding = 1) restrict buffer Output { float data[]; } output_buf;
+
+layout(push_constant) uniform Params {
+    uint num_blocks;
+    uint output_offset;
+} params;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= params.num_blocks) return;
+
+    uint block_byte = gid * 32u;
+    uint addr = block_byte >> 2;
+    uint shift = (block_byte & 3u) << 3;
+    uint w0 = input_buf.data[addr];
+
+    uint d_bits = (w0 >> shift) & 0xFFFFu;
+    float d = unpackHalf2x16(d_bits | (d_bits << 16u)).x;
+    uint dm_bits = (w0 >> (shift + 16u)) & 0xFFFFu;
+    float dmin = unpackHalf2x16(dm_bits | (dm_bits << 16u)).x;
+
+    uint sc_byte = block_byte + 4u;
+    uint sc_addr = sc_byte >> 2;
+    uint sc_shift = (sc_byte & 3u) << 3;
+    uint scalew = input_buf.data[sc_addr];
+    uint sc0 = (scalew >> sc_shift) & 0xFFu;
+    uint sc1 = (scalew >> (sc_shift + 8u)) & 0xFFu;
+    uint sc2 = (scalew >> (sc_shift + 16u)) & 0xFFu;
+    uint sc3 = (scalew >> (sc_shift + 24u)) & 0xFFu;
+
+    float scales[4];
+    scales[0] = d * float(sc0 & 0xF) + dmin * float((sc0 >> 4) & 0xF);
+    scales[1] = d * float(sc1 & 0xF) + dmin * float((sc1 >> 4) & 0xF);
+    scales[2] = d * float(sc2 & 0xF) + dmin * float((sc2 >> 4) & 0xF);
+    scales[3] = d * float(sc3 & 0xF) + dmin * float((sc3 >> 4) & 0xF);
+
+    uint qs_byte = block_byte + 8u;
+    uint qs_addr = qs_byte >> 2;
+    uint qs_shift = (qs_byte & 3u) << 3;
+    uint qw0 = input_buf.data[qs_addr];
+    uint qw1 = input_buf.data[qs_addr + 1u];
+    uint qw2 = input_buf.data[qs_addr + 2u];
+    uint qw3 = input_buf.data[qs_addr + 3u];
+    uint bits = (qw0 >> qs_shift) | (qw1 << (32u - qs_shift));
+
+    uint out_base = gid * 256u + params.output_offset;
+    for (uint i = 0u; i < 64u; i++) {
+        uint val = (bits >> (i << 2)) & 3u;
+        float f = (scales[i / 16u] * float(val)) / 3.0;
+        output_buf.data[out_base + i] = f;
+    }
+
+    uint bits2 = (qw1 >> qs_shift) | (qw2 << (32u - qs_shift));
+    for (uint i = 0u; i < 64u; i++) {
+        uint val = (bits2 >> (i << 2)) & 3u;
+        float f = (scales[(i + 64u) / 16u] * float(val)) / 3.0;
+        output_buf.data[out_base + 64u + i] = f;
+    }
+
+    uint bits3 = (qw2 >> qs_shift) | (qw3 << (32u - qs_shift));
+    for (uint i = 0u; i < 64u; i++) {
+        uint val = (bits3 >> (i << 2)) & 3u;
+        float f = (scales[(i + 128u) / 16u] * float(val)) / 3.0;
+        output_buf.data[out_base + 128u + i] = f;
+    }
+
+    uint qw4 = input_buf.data[qs_addr + 4u];
+    uint bits4 = (qw3 >> qs_shift) | (qw4 << (32u - qs_shift));
+    for (uint i = 0u; i < 64u; i++) {
+        uint val = (bits4 >> (i << 2)) & 3u;
+        float f = (scales[(i + 192u) / 16u] * float(val)) / 3.0;
+        output_buf.data[out_base + 192u + i] = f;
+    }
+}

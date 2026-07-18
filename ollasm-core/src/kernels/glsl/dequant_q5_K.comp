@@ -1,0 +1,80 @@
+#version 450 core
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer Input { uint data[]; } input_buf;
+layout(std430, binding = 1) restrict buffer Output { float data[]; } output_buf;
+
+layout(push_constant) uniform Params {
+    uint num_blocks;
+    uint output_offset;
+} params;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= params.num_blocks) return;
+
+    uint block_byte = gid * 56u;
+    uint addr = block_byte >> 2;
+    uint shift = (block_byte & 3u) << 3;
+    uint w0 = input_buf.data[addr];
+    float d = unpackHalf2x16((w0 >> shift) & 0xFFFFu | (((w0 >> shift) & 0xFFFFu) << 16u)).x;
+    float dmin = unpackHalf2x16((w0 >> (shift + 16u)) & 0xFFFFu | (((w0 >> (shift + 16u)) & 0xFFFFu) << 16u)).x;
+
+    uint sc_byte = block_byte + 4u;
+    uint sc_addr = sc_byte >> 2;
+    uint sc_sh = (sc_byte & 3u) << 3;
+    uint sw = input_buf.data[sc_addr];
+    uint sc_data[4];
+    sc_data[0] = (sw >> sc_sh) & 0xFFu;
+    sc_data[1] = (sw >> (sc_sh + 8u)) & 0xFFu;
+    sc_data[2] = (sw >> (sc_sh + 16u)) & 0xFFu;
+    sc_data[3] = (sw >> (sc_sh + 24u)) & 0xFFu;
+
+    uint hm_byte = block_byte + 8u;
+    uint hm_addr = hm_byte >> 2;
+    uint hm_sh = (hm_byte & 3u) << 3;
+    uint hm = (input_buf.data[hm_addr] >> hm_sh);
+
+    uint hi_byte = block_byte + 12u;
+    uint hi_addr = hi_byte >> 2;
+    uint hi_sh = (hi_byte & 3u) << 3;
+    uint hi = (input_buf.data[hi_addr] >> hi_sh) & 0xFFFFu;
+
+    float scales[8];
+    for (uint i = 0u; i < 8u; i++) {
+        int sc = int(sc_data[i >> 1]);
+        if ((i & 1u) == 0u) sc = sc & 0xF;
+        else sc = sc >> 4;
+        bool neg = ((hm >> i) & 1u) != 0u;
+        int sc_adj = (sc | (int((hi >> i) & 1u) << 4));
+        scales[i] = neg ? dmin * float(sc_adj) : d * float(sc_adj);
+    }
+
+    uint qs_byte = block_byte + 14u;
+    uint qs_addr = qs_byte >> 2;
+    uint qs_sh = (qs_byte & 3u) << 3;
+    uint qw0 = input_buf.data[qs_addr];
+    uint qw1 = input_buf.data[qs_addr + 1u];
+    uint qw2 = input_buf.data[qs_addr + 2u];
+    uint qw3 = input_buf.data[qs_addr + 3u];
+    uint qw4 = input_buf.data[qs_addr + 4u];
+    uint qw5 = input_buf.data[qs_addr + 5u];
+
+    uint out_base = gid * 256u + params.output_offset;
+    for (uint i = 0u; i < 256u; i++) {
+        uint byte_idx = i * 5u >> 3;
+        uint bit_off = (i * 5u) & 7u;
+        uint word = byte_idx >> 2;
+        uint off = byte_idx & 3u;
+        uint src;
+        if (word == 0u) src = qw0;
+        else if (word == 1u) src = qw1;
+        else if (word == 2u) src = qw2;
+        else if (word == 3u) src = qw3;
+        else src = qw4;
+        uint val = (src >> (off << 3)) >> bit_off & 31u;
+        float f = scales[i / 32u] * float(val);
+        output_buf.data[out_base + i] = f;
+    }
+}

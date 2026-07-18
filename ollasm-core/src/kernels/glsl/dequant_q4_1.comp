@@ -21,7 +21,7 @@ void main() {
     if (gid >= params.num_blocks << 1) return;
 
     uint block_idx = gid >> 1;
-    uint half = gid & 1u;
+    uint half_idx = gid & 1u;
 
     uint block_byte = block_idx * 20u;
     uint addr = block_byte >> 2;
@@ -31,11 +31,11 @@ void main() {
     float m = unpackHalf2x16(dm >> 16u).x;
 
     uvec2 qs = uvec2(
-        input_buf.data[addr + 1u + (half << 1)],
-        input_buf.data[addr + 2u + (half << 1)]
+        input_buf.data[addr + 1u + (half_idx << 1)],
+        input_buf.data[addr + 2u + (half_idx << 1)]
     );
 
-    uint out_idx = block_idx * 32u + (half << 4) + params.output_offset;
+    uint out_idx = block_idx * 32u + (half_idx << 4) + params.output_offset;
 
     for (uint i = 0u; i < 4u; i++) {
         uint byte = (qs.x >> (i << 3)) & 0xFFu;

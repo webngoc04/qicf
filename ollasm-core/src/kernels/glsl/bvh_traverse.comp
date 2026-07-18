@@ -1,0 +1,129 @@
+#version 450 core
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+struct QICFNode {
+    vec3 coord;
+    float radius;
+    uint child_offset;
+    uint child_count;
+    uint data_block;
+};
+
+layout(std430, binding = 0) readonly restrict buffer NodeBuffer {
+    QICFNode nodes[];
+} node_buf;
+
+layout(std430, binding = 1) readonly restrict buffer BVHBuffer {
+    uint data[];
+} bvh_buf;
+
+layout(std430, binding = 2) restrict buffer ResultBuffer {
+    float scores[];
+} result_buf;
+
+layout(push_constant) uniform TraverseParams {
+    vec3 ray_origin;
+    vec3 ray_dir;
+    uint num_rays;
+    uint num_nodes;
+    uint max_hits;
+} params;
+
+struct Hit {
+    uint node_id;
+    float t;
+};
+
+bool intersect_aabb(vec3 orig, vec3 inv_dir, vec3 min_corner, vec3 max_corner) {
+    vec3 t0 = (min_corner - orig) * inv_dir;
+    vec3 t1 = (max_corner - orig) * inv_dir;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float t_entry = max(tmin.x, max(tmin.y, tmin.z));
+    float t_exit = min(tmax.x, min(tmax.y, tmax.z));
+    return t_entry <= t_exit && t_exit >= 0.0;
+}
+
+bool intersect_sphere(vec3 orig, vec3 dir, vec3 center, float radius, out float t) {
+    vec3 oc = orig - center;
+    float a = dot(dir, dir);
+    float b = 2.0 * dot(oc, dir);
+    float c = dot(oc, oc) - radius * radius;
+    float disc = b * b - 4.0 * a * c;
+    if (disc < 0.0) return false;
+    float sqrtd = sqrt(disc);
+    float t0 = (-b - sqrtd) / (2.0 * a);
+    float t1 = (-b + sqrtd) / (2.0 * a);
+    t = min(t0, t1);
+    return t >= 0.0;
+}
+
+uint traverse_stack[64];
+
+void main() {
+    uint ray_id = gl_GlobalInvocationID.x;
+    if (ray_id >= params.num_rays) return;
+
+    vec3 orig = params.ray_origin;
+    vec3 dir = normalize(params.ray_dir);
+    vec3 inv_dir = 1.0 / max(dir, 1e-8);
+
+    Hit hits[16];
+    uint hit_count = 0;
+    uint sp = 0;
+    traverse_stack[sp++] = 0u;
+
+    while (sp > 0u) {
+        uint node_id = traverse_stack[--sp];
+        if (node_id >= params.num_nodes) continue;
+        QICFNode node = node_buf.nodes[node_id];
+
+        if (node.child_count == 0u) {
+            float t;
+            if (intersect_sphere(orig, dir, node.coord, node.radius, t)) {
+                if (hit_count < 16u) {
+                    hits[hit_count].node_id = node_id;
+                    hits[hit_count].t = t;
+                    hit_count++;
+                }
+            }
+        } else {
+            for (uint i = 0u; i < node.child_count; i++) {
+                uint child_id = bvh_buf.data[node.child_offset + i];
+                if (child_id >= params.num_nodes) continue;
+                QICFNode child = node_buf.nodes[child_id];
+                vec3 half_size = vec3(child.radius);
+                if (intersect_aabb(orig, inv_dir, child.coord - half_size, child.coord + half_size)) {
+                    traverse_stack[sp++] = child_id;
+                    if (sp >= 64u) break;
+                }
+            }
+        }
+    }
+
+    float best_score = -1.0;
+    uint best_idx = ray_id;
+    if (hit_count > 0u) {
+        // Sort by t: bubble sort (small enough)
+        for (uint i = 0u; i < hit_count; i++) {
+            for (uint j = i + 1u; j < hit_count; j++) {
+                if (hits[j].t < hits[i].t) {
+                    Hit tmp = hits[i];
+                    hits[i] = hits[j];
+                    hits[j] = tmp;
+                }
+            }
+        }
+        float sigma = 1.0;
+        best_score = 0.0;
+        for (uint i = 0u; i < hit_count; i++) {
+            float w = exp(-hits[i].t * hits[i].t / (2.0 * sigma * sigma));
+            best_score += w * float(hits[i].node_id);
+        }
+        best_score /= float(hit_count);
+    }
+
+    result_buf.scores[ray_id] = best_score;
+}

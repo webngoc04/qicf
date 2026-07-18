@@ -1,0 +1,94 @@
+#version 450 core
+#extension GL_KHR_shader_subgroup : enable
+
+layout(local_size_x = 32, local_size_y = 32, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer MatA { uint data_a[]; } mat_a;
+layout(std430, binding = 1) readonly restrict buffer MatB { uint data_b[]; } mat_b;
+layout(std430, binding = 2) restrict buffer MatC { float data_c[]; } mat_c;
+
+layout(push_constant) uniform FusedMatMulParams {
+    uint M, N, K, lda, ldb, ldc;
+    uint a_quant;  // 0 = f32, 1 = q4_0, 2 = q4_1, 3 = q8_0
+    uint b_quant;
+} params;
+
+shared float tile_A[32][32];
+shared float tile_B[32][32];
+
+float dequant_elem(uint block_byte, uint elem, uint quant_type) {
+    if (quant_type == 1u) {
+        // q4_0
+        uint addr = block_byte >> 2;
+        uint shift = (block_byte & 3u) << 3;
+        uint w = mat_a.data_a[addr];
+        float d = unpackHalf2x16((w >> shift) & 0xFFFFu | (((w >> shift) & 0xFFFFu) << 16u)).x;
+        uint nb = block_byte + 2u + (elem >> 1);
+        uint na = nb >> 2;
+        uint ns = (nb & 3u) << 3;
+        uint b = mat_a.data_a[na] >> ns;
+        uint nib = (elem & 1u) == 0u ? (b & 0xFu) : ((b >> 4) & 0xFu);
+        return float(int(nib) - 8) * d;
+    } else if (quant_type == 2u) {
+        // q4_1
+        uint addr = block_byte >> 2;
+        uint shift = (block_byte & 3u) << 3;
+        uint w = mat_a.data_a[addr];
+        float d = unpackHalf2x16((w >> shift) & 0xFFFFu | (((w >> shift) & 0xFFFFu) << 16u)).x;
+        uint nb = block_byte + 2u;
+        uint na = nb >> 2;
+        uint ns = (nb & 3u) << 3;
+        float m = unpackHalf2x16((mat_a.data_a[na] >> ns) & 0xFFFFu | (((mat_a.data_a[na] >> ns) & 0xFFFFu) << 16u)).x;
+        uint qb = block_byte + 4u + (elem >> 1);
+        uint qa = qb >> 2;
+        uint qs = (qb & 3u) << 3;
+        uint b = mat_a.data_a[qa] >> qs;
+        uint nib = (elem & 1u) == 0u ? (b & 0xFu) : ((b >> 4) & 0xFu);
+        return float(int(nib)) * d + m;
+    } else if (quant_type == 3u) {
+        // q8_0
+        uint addr = block_byte >> 2;
+        uint shift = (block_byte & 3u) << 3;
+        uint w = mat_a.data_a[addr];
+        float d = unpackHalf2x16((w >> shift) & 0xFFFFu | (((w >> shift) & 0xFFFFu) << 16u)).x;
+        uint nb = block_byte + 2u + elem;
+        uint na = nb >> 2;
+        uint ns = (nb & 3u) << 3;
+        int q = int((mat_a.data_a[na] >> ns) & 0xFFu);
+        return float((q << 24) >> 24) * d;
+    }
+    return 0.0;
+}
+
+void main() {
+    uint tx = gl_LocalInvocationID.x;
+    uint ty = gl_LocalInvocationID.y;
+    uint row = gl_GlobalInvocationID.y;
+    uint col = gl_GlobalInvocationID.x;
+    float sum = 0.0;
+    uint numTiles = (params.K + 31u) / 32u;
+    uint kBlocks = params.K / 32u;
+    uint a_block_size = (params.a_quant == 1u) ? 18u : (params.a_quant == 2u) ? 20u : 34u;
+    uint b_block_size = (params.b_quant == 1u) ? 18u : (params.b_quant == 2u) ? 20u : 34u;
+
+    for (uint t = 0u; t < numTiles; t++) {
+        uint kBase = t * 32u;
+        float a_val = 0.0, b_val = 0.0;
+        if (kBase + tx < params.K) {
+            uint ablk = row * kBlocks + (kBase + tx) / 32u;
+            a_val = dequant_elem(ablk * a_block_size, (kBase + tx) & 31u, params.a_quant);
+        }
+        if (kBase + ty < params.K) {
+            uint bblk = col * kBlocks + (kBase + ty) / 32u;
+            b_val = dequant_elem(bblk * b_block_size, (kBase + ty) & 31u, params.b_quant);
+        }
+        tile_A[ty][tx] = a_val;
+        tile_B[ty][tx] = b_val;
+        barrier();
+        for (uint k = 0u; k < 32u; k++)
+            sum += tile_A[ty][k] * tile_B[k][tx];
+        barrier();
+    }
+    if (row < params.M && col < params.N)
+        mat_c.data_c[row * params.ldc + col] = sum;
+}

@@ -9,3 +9,15 @@ To make it easier for AI developers to process and build the project step-by-ste
 5. **[Part 5: Go Plugins & Verification Engine](spec/05_plugins.md)**: Model Context Protocol (MCP) plugins, multi-source consensus cross-verification, and semantic distillation.
 6. **[Part 6: User & Developer Interfaces](spec/06_interfaces.md)**: Rust orchestrator CLI command structures, gRPC, and OpenAI-compatible REST API.
 7. **[Part 7: Design Decisions & Implementation Guidelines](spec/07_design_decisions.md)**: Confirmed design decisions for Vulkan fallback, 2D-to-3D projection, Go plugin consensus, bidirectional synthesis, and VRAM management.
+8. **[Part 13: CPU Assembly Kernels & Optimizations](spec/13_cpu_assembly_kernels.md)**: Hardware-specific assembly implementations for x86_64, ARM64, and RISC-V, along with dynamic dispatching.
+9. **[Part 14: GPU GLSL Compute Shaders & Pipelines](spec/14_gpu_glsl_kernels.md)**: Vulkan SPIR-V compute shader implementation, dynamic dequantization, warp-level matmul, and software BVH fallback.
+
+## Design & Gap Discussions
+
+These documents trace the historical discussions, gap analyses, and architectural decisions made during development:
+- **[Part 8: Vulkan Ray-Traced Activation Architecture & Gaps](spec/discussions/08_vulkan_activation_discussion.md)**
+- **[Part 9: DNA/RNA-like Sandwich Generation & Coordinate Mapping Gaps](spec/discussions/09_sandwich_generation_discussion.md)**
+- **[Part 10: Go Plugin Consensus & Logical Verification Gaps](spec/discussions/10_plugins_verification_discussion.md)**
+- **[Part 11: Copy-on-Write (CoW) Disk Persistence Gaps](spec/discussions/11_cow_disk_discussion.md)**
+- **[Part 12: CPU Assembly Kernel Dispatch Ordering Bugs](spec/discussions/12_cpu_dispatch_discussion.md)**
+

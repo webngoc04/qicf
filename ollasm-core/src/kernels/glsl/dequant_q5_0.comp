@@ -21,7 +21,7 @@ void main() {
     if (gid >= params.num_blocks << 1) return;
 
     uint block_idx = gid >> 1;
-    uint half = gid & 1u;
+    uint half_idx = gid & 1u;
 
     uint block_byte = block_idx * 22u;
     uint addr = block_byte >> 2;
@@ -43,9 +43,9 @@ void main() {
     uint qh0 = input_buf.data[qh_addr] >> (qh_skew << 3);
     if (qh_skew > 0u)
         qh0 |= input_buf.data[qh_addr + 1u] << (32u - (qh_skew << 3));
-    uint qh = qh0 >> (half << 4);
+    uint qh = qh0 >> (half_idx << 4);
 
-    uint qs_byte = block_byte + 6u + (half << 3);
+    uint qs_byte = block_byte + 6u + (half_idx << 3);
     uint qs_addr = qs_byte >> 2;
     uint qs_skew = qs_byte & 3u;
     uint ss = qs_skew << 3;
@@ -61,7 +61,7 @@ void main() {
         qs.y |= input_buf.data[qs_addr + 2u] << (32u - ss);
     }
 
-    uint out_idx = block_idx * 32u + (half << 4) + params.output_offset;
+    uint out_idx = block_idx * 32u + (half_idx << 4) + params.output_offset;
 
     for (uint i = 0u; i < 4u; i++) {
         uint b = (qs.x >> (i << 3)) & 0xFFu;

@@ -1,0 +1,65 @@
+#version 450 core
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer Input { uint data[]; } input_buf;
+layout(std430, binding = 1) restrict buffer Output { float data[]; } output_buf;
+
+layout(push_constant) uniform Params {
+    uint num_blocks;
+    uint output_offset;
+} params;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= params.num_blocks) return;
+
+    uint block_byte = gid * 36u;
+    uint addr = block_byte >> 2;
+    uint shift = (block_byte & 3u) << 3;
+    uint w0 = input_buf.data[addr];
+    float d = unpackHalf2x16((w0 >> shift) & 0xFFFFu | (((w0 >> shift) & 0xFFFFu) << 16u)).x;
+
+    uint sc_byte = block_byte + 4u;
+    uint sc_addr = sc_byte >> 2;
+    uint sc_sh = (sc_byte & 3u) << 3;
+    uint sw = input_buf.data[sc_addr];
+    uint scl = (sw >> sc_sh) & 0xFFFFFFFFu;
+
+    float scale = d;
+    float qs[4];
+    qs[0] = scale * float(int((scl) & 0xFFu) - 128);
+    qs[1] = scale * float(int((scl >> 8u) & 0xFFu) - 128);
+    qs[2] = scale * float(int((scl >> 16u) & 0xFFu) - 128);
+    qs[3] = scale * float(int((scl >> 24u) & 0xFFu) - 128);
+
+    uint qs_byte = block_byte + 8u;
+    uint qs_addr = qs_byte >> 2;
+    uint qs_sh = (qs_byte & 3u) << 3;
+    uint qw0 = input_buf.data[qs_addr];
+    uint qw1 = input_buf.data[qs_addr + 1u];
+    uint qw2 = input_buf.data[qs_addr + 2u];
+    uint qw3 = input_buf.data[qs_addr + 3u];
+    uint qw4 = input_buf.data[qs_addr + 4u];
+    uint qw5 = input_buf.data[qs_addr + 5u];
+    uint qw6 = input_buf.data[qs_addr + 6u];
+    uint qw7 = input_buf.data[qs_addr + 7u];
+
+    uint out_base = gid * 256u + params.output_offset;
+    for (uint i = 0u; i < 256u; i++) {
+        uint word = i >> 5;
+        uint off = (i & 31u) >> 3;
+        uint bit = i & 7u;
+        uint src;
+        if (word == 0u) src = qw0;
+        else if (word == 1u) src = qw1;
+        else if (word == 2u) src = qw2;
+        else if (word == 3u) src = qw3;
+        else if (word == 4u) src = qw4;
+        else if (word == 5u) src = qw5;
+        else if (word == 6u) src = qw6;
+        else src = qw7;
+        int q = int((src >> (off << 3)) >> qs_sh & 0xFFu);
+        output_buf.data[out_base + i] = float((q << 24) >> 24) * qs[word >> 1];
+    }
+}

@@ -1,0 +1,84 @@
+#version 450 core
+#extension GL_KHR_shader_subgroup_basic : enable
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_ballot : enable
+
+layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly restrict buffer MatA { uint data_a[]; } mat_a;
+layout(std430, binding = 1) readonly restrict buffer MatB { uint data_b[]; } mat_b;
+layout(std430, binding = 2) restrict buffer MatC { float data_c[]; } mat_c;
+
+layout(push_constant) uniform WarpMatMulParams {
+    uint M, N, K, lda, ldb, ldc;
+    uint warp_size;
+    uint tile_k;
+} params;
+
+float load_q4_0_elem(uint block_idx, uint elem) {
+    uint block_byte = block_idx * 18u;
+    uint addr = block_byte >> 2;
+    uint shift = (block_byte & 3u) << 3;
+    uint d_bits = (mat_a.data_a[addr] >> shift) & 0xFFFFu;
+    float d = unpackHalf2x16(d_bits | (d_bits << 16u)).x;
+    uint nb = block_byte + 2u + (elem >> 1);
+    uint na = nb >> 2;
+    uint ns = (nb & 3u) << 3;
+    uint b = mat_a.data_a[na] >> ns;
+    uint nib = (elem & 1u) == 0u ? (b & 0xFu) : ((b >> 4) & 0xFu);
+    return float(int(nib) - 8) * d;
+}
+
+float load_q8_0_elem(uint block_idx, uint elem) {
+    uint block_byte = block_idx * 34u;
+    uint addr = block_byte >> 2;
+    uint shift = (block_byte & 3u) << 3;
+    uint d_bits = (mat_b.data_b[addr] >> shift) & 0xFFFFu;
+    float d = unpackHalf2x16(d_bits | (d_bits << 16u)).x;
+    uint nb = block_byte + 2u + elem;
+    uint na = nb >> 2;
+    uint ns = (nb & 3u) << 3;
+    int q = int((mat_b.data_b[na] >> ns) & 0xFFu);
+    return float((q << 24) >> 24) * d;
+}
+
+void main() {
+    uint subi = gl_SubgroupInvocationID;
+    uint warpid = gl_WorkGroupID.x;
+    uint sub_size = gl_SubgroupSize;
+    uint warps_per_row = (params.N + sub_size - 1u) / sub_size;
+    uint row = warpid / warps_per_row;
+    uint col_start = (warpid % warps_per_row) * sub_size;
+    uint col = col_start + subi;
+
+    float sum = 0.0;
+    uint kBlocks = params.K / 32u;
+    uint tile_elems = params.tile_k;
+
+    for (uint kk = 0u; kk < params.K; kk += tile_elems) {
+        float a_val, b_val;
+        if (kk + subi < params.K && row < params.M) {
+            a_val = load_q4_0_elem(row * kBlocks + (kk + subi) / 32u, (kk + subi) & 31u);
+        } else {
+            a_val = 0.0;
+        }
+        if (col < params.N && kk < params.K) {
+            b_val = load_q8_0_elem(col * kBlocks + kk / 32u, kk & 31u);
+        } else {
+            b_val = 0.0;
+        }
+        float prod = a_val * b_val;
+        sum = subgroupAdd(prod);
+        for (uint off = 1u; off < tile_elems && kk + off < params.K; off++) {
+            float a2 = load_q4_0_elem(row * kBlocks + (kk + off) / 32u, (kk + off) & 31u);
+            float b2 = load_q8_0_elem(col * kBlocks + (kk + off) / 32u, (kk + off) & 31u);
+            sum += subgroupAdd(a2 * b2);
+        }
+    }
+
+    if (subi == 0u && row < params.M) {
+        for (uint c = col_start; c < col_start + sub_size && c < params.N; c++) {
+            mat_c.data_c[row * params.ldc + c] = sum;
+        }
+    }
+}

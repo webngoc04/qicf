@@ -68,6 +68,45 @@ $(TARGET): $(OBJS)
 ../kernels/asm/x86/dot_q4_0_avx512.o: ../kernels/asm/x86/dot_q4_0_avx512.S
 	$(AS) -c $< -o $@ -mavx512f -mavx512bw
 
+../kernels/asm/x86/dot_q4_0_sse2.o: ../kernels/asm/x86/dot_q4_0_sse2.S
+	$(AS) -c $< -o $@ -msse2 -mfpmath=sse
+
+../kernels/asm/x86/dot_q4_0_ssse3.o: ../kernels/asm/x86/dot_q4_0_ssse3.S
+	$(AS) -c $< -o $@ -mssse3
+
+../kernels/asm/x86/dot_q4_0_avx.o: ../kernels/asm/x86/dot_q4_0_avx.S
+	$(AS) -c $< -o $@ -mavx -mf16c
+
+../kernels/asm/x86/dot_q4_0_avxvnni.o: ../kernels/asm/x86/dot_q4_0_avxvnni.S
+	$(AS) -c $< -o $@ -mavxvnni -mavx2 -mf16c
+
+../kernels/asm/x86/dot_q4_0_avx512_vnni.o: ../kernels/asm/x86/dot_q4_0_avx512_vnni.S
+	$(AS) -c $< -o $@ -mavx512f -mavx512bw -mavx512vnni
+
+../kernels/asm/x86/dot_q4_0_avx512_bf16.o: ../kernels/asm/x86/dot_q4_0_avx512_bf16.S
+	$(AS) -c $< -o $@ -mavx512f -mavx512bf16 -mavx512bw
+
+../kernels/asm/x86/dot_q4_0_amx.o: ../kernels/asm/x86/dot_q4_0_amx.S
+	$(AS) -c $< -o $@ -mamx-tile -mamx-int8
+
+../kernels/asm/x86/matmul_ssse3.o: ../kernels/asm/x86/matmul_ssse3.S
+	$(AS) -c $< -o $@ -mssse3
+
+../kernels/asm/x86/matmul_avxvnni.o: ../kernels/asm/x86/matmul_avxvnni.S
+	$(AS) -c $< -o $@ -mavxvnni -mavx2 -mfma
+
+../kernels/asm/x86/matmul_avx512_vnni.o: ../kernels/asm/x86/matmul_avx512_vnni.S
+	$(AS) -c $< -o $@ -mavx512f -mavx512vnni -mavx512cd
+
+../kernels/asm/x86/matmul_avx512_bf16.o: ../kernels/asm/x86/matmul_avx512_bf16.S
+	$(AS) -c $< -o $@ -mavx512f -mavx512bf16
+
+../kernels/asm/x86/matmul_avx512_fp16.o: ../kernels/asm/x86/matmul_avx512_fp16.S
+	$(AS) -c $< -o $@ -mavx512f -mavx512fp16
+
+../kernels/asm/x86/matmul_amx.o: ../kernels/asm/x86/matmul_amx.S
+	$(AS) -c $< -o $@ -mamx-tile -mamx-bf16
+
 ../kernels/asm/x86/%.o: ../kernels/asm/x86/%.S
 	$(AS) -c $< -o $@ -mavx2 -mf16c
 
