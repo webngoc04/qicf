@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define QICF_COW_MAX_SNAPSHOTS 256
+#define QICF_COW_MAX_SNAPSHOTS 65536
 
 struct qicf_cow_snapshot {
     uint64_t node_id;
