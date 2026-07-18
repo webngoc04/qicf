@@ -23,19 +23,22 @@ To generate coherent textual output, the orchestrator must run the model's infer
 
 ## 2. Logit Sampling Methods
 
-Rather than always choosing the highest probability token (which leads to repetitive, robotic text), the engine implements three classic sampling parameters:
+The engine implements a comprehensive sampling pipeline with 17 configurable samplers (see [Part 19: Sampling System](19_sampling_system.md) for full details). Samplers are applied in order: bias → penalties → temperature → top-k → softmax → top-p → min-p → typical → mirostat → xtc → dry → sample.
 
-### A. Temperature Scaling
-Logits are scaled before applying Softmax to control output randomness:
-$$p_i = \frac{e^{z_i / T}}{\sum_j e^{z_j / T}}$$
-*   $T \to 0$: Becomes deterministic (greedy search).
-*   $T \to \infty$: Becomes uniform random.
+### A. Core Samplers
+- **Temperature scaling**: $p_i = e^{z_i / T} / \sum e^{z_j / T}$ (T→0 = greedy, T→∞ = uniform)
+- **Top-K**: Keep only top K logits, discard tail.
+- **Top-P (nucleus)**: Keep smallest set with cumulative probability ≥ P.
+- **Min-P**: Keep tokens with probability ≥ min_p × max_prob.
+- **Typical**: Keep tokens within entropy-based typicality threshold.
 
-### B. Top-K Sampling
-Sort logits in descending order and keep only the top $K$ candidates. Set all other logit values to $-\infty$. This prevents the sampler from choosing highly improbable tail tokens.
-
-### C. Top-P (Nucleus) Sampling
-Sort logits in descending order, calculate cumulative probabilities, and keep the smallest subset of tokens whose cumulative sum exceeds threshold $P$ (e.g., $P = 0.90$). This dynamically expands or contracts the search space based on the model's confidence.
+### B. Advanced Samplers
+- **Mirostat v2**: Adaptive entropy-based temperature control targeting a perplexity tau.
+- **XTC** (eXclude Top Context): With probability P, exclude tokens above threshold and sample from remainder.
+- **DRY**: Penalize repeating n-gram patterns to reduce loops.
+- **Repetition/Frequency/Presence penalties**: Scale logits of previously seen tokens.
+- **Logit bias**: Add/subtract fixed values from specific token logits.
+- **Top-n-Sigma**: Keep tokens within n standard deviations of the mean logit.
 
 ---
 

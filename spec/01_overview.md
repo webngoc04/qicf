@@ -26,13 +26,53 @@ ollasm-core/
 │   ├── 03_execution_vulkan.md
 │   ├── 04_cow_training.md
 │   ├── 05_plugins.md
-│   └── 06_interfaces.md
+│   ├── 06_interfaces.md
+│   ├── 07_design_decisions.md
+│   ├── 13_cpu_assembly_kernels.md
+│   ├── 14_gpu_glsl_kernels.md
+│   ├── 15_autoregressive_generation_streaming.md
+│   ├── 16_go_verifier_search_integration.md
+│   ├── 17_performance_benchmark_harness.md
+│   ├── 18_vocabulary_tokenizer.md
+│   ├── 19_sampling_system.md
+│   ├── 20_grammar_system.md
+│   ├── 21_chat_templates.md
+│   ├── 22_batch_processing.md
+│   └── discussions/
+│       ├── 08_vulkan_activation_discussion.md
+│       ├── 09_sandwich_generation_discussion.md
+│       ├── 10_plugins_verification_discussion.md
+│       ├── 11_cow_disk_discussion.md
+│       └── 12_cpu_dispatch_discussion.md
 └── src/
-    ├── core/          # C codebase - the foundational format & runtime backend
-    ├── kernels/       # ASM (CPU register optimizations) & GLSL (GPU shaders)
-    ├── orchestrator/  # Rust codebase - the main binder and execution orchestrator
-    └── plugins/       # Go codebase - MCP plugins and future extensions
-
-## License
-This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. This ensures that any network-accessible service using the ollasm runtime must make its source code available, preserving the open-source spirit of the project.
+    ├── core/          # C codebase - foundational format, runtime, tokenizer, sampler, grammar, batch
+    │   ├── ollasm-vocab.h/c      # BPE/SPM tokenizer
+    │   ├── ollasm-sampler.h/c    # 17 advanced samplers
+    │   ├── ollasm-grammar.h/c    # GBNF grammar parser & DFA
+    │   ├── ollasm-batch.h/c      # Multi-sequence batch manager
+    │   ├── ollasm-types.h        # Quantization block types
+    │   ├── ollasm-format.h/c     # OLLM format reader/writer
+    │   ├── ollasm-quants.h/c     # Quantization/dequantization
+    │   ├── ollasm-tensor.h/c     # Tensor ops & LLM forward ops
+    │   ├── olm_cpu.h/c           # CPU dispatch
+    │   ├── qicf-format.h/c       # QICF 3D format
+    │   ├── qicf-exec.h/c         # Execution engine
+    │   ├── qicf-converter.h/c    # GGUF→QICF converter
+    │   ├── qicf-vk.h/c           # Vulkan backend
+    │   ├── qicf-cow.h/c          # CoW training
+    │   └── ollasm-bench.c        # Cycle-accurate benchmarks
+    ├── kernels/       # ASM (CPU) & GLSL (GPU) kernels
+    ├── orchestrator/  # Rust codebase
+    │   └── src/
+    │       ├── lib.rs            # Core library: FFI, generators, sampler wrappers
+    │       ├── bin/ollasm.rs     # CLI entry point
+    │       ├── server.rs         # HTTP server with chat templates
+    │       ├── grpc.rs           # gRPC server
+    │       ├── bench.rs          # Benchmark harness
+    │       ├── vocab.rs          # Tokenizer FFI wrapper
+    │       ├── sampler.rs        # Sampler FFI wrapper
+    │       ├── grammar.rs        # Grammar FFI wrapper
+    │       ├── chat_template.rs  # Built-in chat templates
+    │       └── batch.rs          # Batch/sequence FFI wrapper
+    └── plugins/       # Go codebase
 ```

@@ -16,28 +16,22 @@ To achieve maximum performance, portability, and ultimate control over the execu
 - **Design Philosophy**: Pure, hand-written implementations avoiding any external libraries or frameworks.
 
 ## Project Structure
-The project is structured according to the component responsibilities and execution layers:
 ```text
 .
 ├── README.md
 ├── QICF_SPECIFICATION.md
-├── spec/              # Modular specifications for developers & coding AIs
-│   ├── 01_overview.md
-│   ├── 02_format_layout.md
-│   ├── 03_execution_vulkan.md
-│   ├── 04_cow_training.md
-│   ├── 05_plugins.md
-│   └── 06_interfaces.md
+├── spec/              # Modular specifications
+│   ├── 01_overview.md .. 22_batch_processing.md
+│   └── discussions/
 └── ollasm-core/
     └── src/
-        ├── core/          # C codebase - the foundational format & runtime backend
-        ├── kernels/       # ASM (CPU register optimizations) & GLSL (GPU shaders)
-        ├── orchestrator/  # Rust codebase - the main binder and execution orchestrator
-        └── plugins/       # Go codebase - MCP plugins and future extensions
+        ├── core/          # C codebase
+        ├── kernels/       # ASM + GLSL
+        ├── orchestrator/  # Rust (CLI, API, generation)
+        └── plugins/       # Go (MCP, verifier, distiller)
 ```
 
 ## Developer Specifications
-To make implementation easy for modular development, the specs are split into separate parts:
 - **[Part 1: Overview & Architecture](spec/01_overview.md)**
 - **[Part 2: File Format & Layout](spec/02_format_layout.md)**
 - **[Part 3: Execution & Vulkan Ray-Tracing](spec/03_execution_vulkan.md)**
@@ -50,31 +44,40 @@ To make implementation easy for modular development, the specs are split into se
 - **[Part 15: Autoregressive Token Generation & SSE Streaming](spec/15_autoregressive_generation_streaming.md)**
 - **[Part 16: Go Verifier External Search API Integration](spec/16_go_verifier_search_integration.md)**
 - **[Part 17: Performance Benchmark & Diagnostic Harness](spec/17_performance_benchmark_harness.md)**
+- **[Part 18: Vocabulary & Tokenizer System](spec/18_vocabulary_tokenizer.md)**
+- **[Part 19: Advanced Sampling System](spec/19_sampling_system.md)**
+- **[Part 20: GBNF Grammar & Constrained Generation](spec/20_grammar_system.md)**
+- **[Part 21: Chat Template System](spec/21_chat_templates.md)**
+- **[Part 22: Batch Processing & Sequence Management](spec/22_batch_processing.md)**
 
 ### Design & Gap Discussions
-- **[Part 8: Vulkan Ray-Traced Activation Architecture & Gaps](spec/discussions/08_vulkan_activation_discussion.md)**
-- **[Part 9: DNA/RNA-like Sandwich Generation & Coordinate Mapping Gaps](spec/discussions/09_sandwich_generation_discussion.md)**
-- **[Part 10: Go Plugin Consensus & Logical Verification Gaps](spec/discussions/10_plugins_verification_discussion.md)**
-- **[Part 11: Copy-on-Write (CoW) Disk Persistence Gaps](spec/discussions/11_cow_disk_discussion.md)**
-- **[Part 12: CPU Assembly Kernel Dispatch Ordering Bugs](spec/discussions/12_cpu_dispatch_discussion.md)**
+- **[Part 8: Vulkan RT Architecture & Gaps](spec/discussions/08_vulkan_activation_discussion.md)**
+- **[Part 9: Sandwich Generation & Coordinate Mapping Gaps](spec/discussions/09_sandwich_generation_discussion.md)**
+- **[Part 10: Go Plugin Consensus & Verification Gaps](spec/discussions/10_plugins_verification_discussion.md)**
+- **[Part 11: CoW Disk Persistence Gaps](spec/discussions/11_cow_disk_discussion.md)**
+- **[Part 12: CPU Dispatch Ordering Bugs](spec/discussions/12_cpu_dispatch_discussion.md)**
 
 ## Implementation Status
 
 ### Part 15: Autoregressive Generation & SSE Streaming ✅
 - Autoregressive generation loop with prompt tokenization, context setup, and iterative forward pass
-- Logit sampling: Temperature scaling, Top-K, Top-P (nucleus) sampling
+- 17 advanced samplers via `ollasm-sampler.c` (C) + FFI (Rust)
 - SSE streaming endpoint at `POST /v1/chat/completions/stream`
 
 ### Part 16: Go Verifier Search API Integration ✅
-- Unified `SearchProvider` interface with Tavily, Brave, and Google CSE implementations
-- Text parsing & distillation pipeline (HTML stripping, keyword filtering, consensus aggregation)
-- Environment variable configuration (`OLLASM_SEARCH_PROVIDER`, `TAVILY_API_KEY`, etc.)
+- Unified `SearchProvider` interface: Tavily, Brave, Google CSE
+- Text parsing & distillation pipeline, env var configuration
 
 ### Part 17: Performance Benchmark Harness ✅
-- CPU benchmark with hardware cycle counters (rdtsc/cntvct_el0/csrr cycle)
-- GPU benchmark scaffolding for Vulkan timestamp queries
-- Memory bandwidth diagnostic with sequential read throughput
-- `ollasm benchmark --cpu/--gpu/--memory` CLI commands
+- CPU/GPU/memory benchmarks with cycle counters & Vulkan timestamps
+- `ollasm benchmark --cpu/--gpu/--memory`
+
+### Part 18-22: New Components ✅
+- **Tokenizer**: BPE/SPM with hash-table vocab, encode/decode, byte fallback
+- **Sampler**: 17 samplers (mirostat v2, XTC, min-p, typical, penalties, DRY, logit bias, etc.)
+- **Grammar**: GBNF parser + DFA compiler for structured generation
+- **Chat Templates**: 9 built-in templates (llama3, chatml, mistral, gemma, deepseek, etc.)
+- **Batch**: multi-sequence batch/sequence manager for encode/decode
 
 ## License
 This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. Refer to the LICENSE file for full details.
