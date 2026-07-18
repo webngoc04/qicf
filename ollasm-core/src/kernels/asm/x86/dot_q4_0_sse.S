@@ -1,6 +1,6 @@
-# x86-64 SSE4.1 dot product: Q4_0 * Q8_0
+# x86-64 F16C+SSE4.1 dot product: Q4_0 * Q8_0
 # float vec_dot_q4_0_q8_0_sse(int n, const void *x, const void *y)
-# Baseline SSE4.1 path (pmovsxbw, pmaddwd, phaddd require SSE4.1)
+# Uses vcvtph2ps (F16C/AVX) for half-precision load + SSE4.1 pmovsxbw/pmaddwd/phaddd
 
 .section .rodata
 .align 16

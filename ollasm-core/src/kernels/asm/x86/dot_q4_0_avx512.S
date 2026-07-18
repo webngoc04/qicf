@@ -1,6 +1,6 @@
-# x86-64 AVX-512 dot product: Q4_0 * Q8_0
+# x86-64 AVX-512BW dot product: Q4_0 * Q8_0
 # float vec_dot_q4_0_q8_0_avx512(int n, const void *x, const void *y)
-# Uses AVX-512F + AVX-512BW for VPCOMPRESS, VPMADDUBSW, etc.
+# Uses vpmovsxbw, vpandq, vpsrlw, vpmaddwd (no VPCOMPRESS or VPMADDUBSW)
 
 .section .rodata
 .align 64

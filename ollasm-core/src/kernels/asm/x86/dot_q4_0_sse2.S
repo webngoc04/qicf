@@ -1,6 +1,6 @@
-# x86-64 SSE2 dot product: Q4_0 * Q8_0
+# x86-64 F16C+SSE2 dot product: Q4_0 * Q8_0
 # float vec_dot_q4_0_q8_0_sse2(int n, const void *x, const void *y)
-# SSE2 only: uses punpcklbw/psraw trick for sign extension (no pmovsxbw)
+# Uses vcvtph2ps (F16C/AVX) for half-precision load + SSE2 arithmetic — NOT SSE2-only
 
 .section .rodata
 .align 16

@@ -1,6 +1,6 @@
-# x86-64 SSSE3 dot product: Q4_0 * Q8_0
+# x86-64 F16C+SSSE3 dot product: Q4_0 * Q8_0
 # float vec_dot_q4_0_q8_0_ssse3(int n, const void *x, const void *y)
-# Uses pshufb based nibble lookup for sign adjustment
+# Uses vcvtph2ps (F16C/AVX) + pshufb nibble lookup for sign adjustment
 
 .section .rodata
 .align 16

@@ -1,7 +1,6 @@
-// ARM SME2 SGEMM: C[m][n] = A[m][k] * B^T[n][k]
+// ARM SME-streaming SVE SGEMM: C[m][n] = A[m][k] * B^T[n][k]
 // void matmul_sme2(float *dst, const float *a, const float *b, int m, int n, int k)
-// Uses SME2 multi-vector outer product (fmopa with {z0-z1} pairs)
-// Processes 8 columns per iteration with dual accumulators
+// Runs in SME streaming mode but uses SVE fmla on Z registers (no multi-vector fmopa)
 
 .text
 .align 4

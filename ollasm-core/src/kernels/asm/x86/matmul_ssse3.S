@@ -1,6 +1,6 @@
-# x86-64 SSSE3 SGEMM: C[m][n] = A[m][k] * B^T[n][k]
+# x86-64 SSE3 SGEMM: C[m][n] = A[m][k] * B^T[n][k]
 # void matmul_ssse3(float *dst, const float *a, const float *b, int m, int n, int k)
-# SSSE3 with xmm registers, 4-wide
+# SSE3 with xmm registers (no SSSE3 instructions used — code is identical to matmul_sse.S)
 
 .text
 .globl matmul_ssse3

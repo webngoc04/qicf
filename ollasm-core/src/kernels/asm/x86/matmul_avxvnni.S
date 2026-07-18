@@ -1,6 +1,6 @@
-# x86-64 AVX-VNNI SGEMM: C[m][n] = A[m][k] * B^T[n][k]
+# x86-64 AVX2+FMA SGEMM: C[m][n] = A[m][k] * B^T[n][k]
 # void matmul_avxvnni(float *dst, const float *a, const float *b, int m, int n, int k)
-# Uses vpdpbusd ymm for 8-wide dot accumulation
+# Uses vfmadd231ps ymm (FP32) — does NOT implement AVX-VNNI vpdpbusd
 
 .text
 .globl matmul_avxvnni

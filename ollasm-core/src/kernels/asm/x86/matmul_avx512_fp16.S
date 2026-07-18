@@ -1,6 +1,6 @@
-# x86-64 AVX-512 FP16 SGEMM: C[m][n] = A[m][k] * B^T[n][k]
+# x86-64 AVX-512 FP32 SGEMM: C[m][n] = A[m][k] * B^T[n][k]
 # void matmul_avx512_fp16(float *dst, const float *a, const float *b, int m, int n, int k)
-# Uses vfmaddcph/vfmaddcsh for fp16 arithmetic, zmm registers
+# Uses vfmadd231ps zmm (FP32) — does NOT implement AVX-512 FP16 vfmaddcph/csh
 
 .text
 .globl matmul_avx512_fp16

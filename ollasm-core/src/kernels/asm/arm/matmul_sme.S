@@ -1,6 +1,6 @@
-// ARM SME SGEMM: C[m][n] = A[m][k] * B^T[n][k]
+// ARM SME-streaming SVE SGEMM: C[m][n] = A[m][k] * B^T[n][k]
 // void matmul_sme(float *dst, const float *a, const float *b, int m, int n, int k)
-// Uses SME streaming mode and fmopa outer product accumulate into ZA tile
+// Runs in SME streaming mode but uses SVE fmla on Z registers (no fmopa/ZA tile ops)
 
 .text
 .align 4

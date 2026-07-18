@@ -1,6 +1,6 @@
-# x86-64 AVX-512 BF16 SGEMM: C[m][n] = A[m][k] * B^T[n][k]
+# x86-64 AVX-512 FP32 SGEMM: C[m][n] = A[m][k] * B^T[n][k]
 # void matmul_avx512_bf16(float *dst, const float *a, const float *b, int m, int n, int k)
-# Uses vdpbf16ps zmm for 32-wide inner dimension processing
+# Uses vfmadd231ps zmm (FP32) — does NOT implement AVX-512 BF16 vdpbf16ps
 
 .text
 .globl matmul_avx512_bf16

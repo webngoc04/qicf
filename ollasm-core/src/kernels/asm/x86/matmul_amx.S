@@ -1,6 +1,6 @@
-# x86-64 AMX SGEMM: C[m][n] = A[m][k] * B^T[n][k]
+# x86-64 AVX2+FMA SGEMM (AMX tile config vestigial): C[m][n] = A[m][k] * B^T[n][k]
 # void matmul_amx(float *dst, const float *a, const float *b, int m, int n, int k)
-# Uses Intel AMX-TILE with tdpbf16ps for matrix multiply
+# Uses AVX2 vfmadd231ps with vestigial ldtilecfg — does NOT implement AMX tdpbf16ps
 
 .section .rodata
 .align 64

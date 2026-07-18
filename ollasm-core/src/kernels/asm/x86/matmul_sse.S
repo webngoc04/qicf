@@ -1,6 +1,6 @@
-# x86-64 SSE SGEMM: C[m][n] = A[m][k] * B^T[n][k]
+# x86-64 SSE3 SGEMM: C[m][n] = A[m][k] * B^T[n][k]
 # void matmul_sse(float *dst, const float *a, const float *b, int m, int n, int k)
-# Baseline SSE2 path for CPUs without AVX
+# Baseline SSE3 path (uses haddps which is SSE3, not SSE2)
 
 .text
 .globl matmul_sse

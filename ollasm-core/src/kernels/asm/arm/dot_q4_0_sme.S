@@ -1,7 +1,6 @@
-// ARM SME Q4_0 * Q8_0 dot product
+// ARM SME-streaming SVE2 dot product: Q4_0 * Q8_0
 // float vec_dot_q4_0_q8_0_sme(int n, const void *x, const void *y)
-// Uses SME streaming mode and ZA tile outer product (fmopa)
-// Accumulates outer products into za.s[0] then sums the diagonal
+// Runs in SME streaming mode but uses SVE2 smlalb/smlalt on Z registers (fmopa only zeros ZA)
 
 .text
 .align 4

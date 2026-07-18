@@ -1,6 +1,6 @@
-# x86-64 AVX-512 BF16 dot product: Q4_0 * Q8_0
+# x86-64 AVX-512BW dot product: Q4_0 * Q8_0
 # float vec_dot_q4_0_q8_0_avx512_bf16(int n, const void *x, const void *y)
-# Converts q4_0/q8_0 values to bf16 pairs, uses vdpbf16ps for accumulation
+# Uses vpmovsxbw, vpandq, vpsrlw, vpmaddwd — does NOT implement vdpbf16ps
 
 .section .rodata
 .align 64
