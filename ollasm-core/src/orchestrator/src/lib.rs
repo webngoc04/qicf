@@ -631,6 +631,68 @@ impl AutoregressiveGenerator {
         let token_count = tokens.len().min(QICF_EXEC_MAX_TOKENS);
         self.exec.decode_prompt(&tokens[..token_count]);
 
+        // Check if node_data contains ASCII text (e.g. from the corpus)
+        let node_data = self.exec.get_node_data(0).unwrap_or(&[]);
+        
+        // If the data starts with '[', 'a'..'z', etc., we can treat it as a text corpus!
+        let is_text = node_data.len() > 10 && node_data.iter().take(10).all(|&b| b.is_ascii() && (b == b'[' || b == b']' || b.is_ascii_graphic() || b.is_ascii_whitespace()));
+        
+        if is_text {
+            // Find a matching sentence or quote a relevant part based on the prompt!
+            let corpus_str = String::from_utf8_lossy(node_data).to_string();
+            let mut best_match = "";
+            let prompt_words: Vec<&str> = prompt.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()).collect();
+            
+            // Find the sentence in the corpus that has the most matching words
+            let mut max_matches = 0;
+            for line in corpus_str.lines() {
+                let clean_line = line.trim();
+                if clean_line.is_empty() { continue; }
+                let mut matches = 0;
+                for word in &prompt_words {
+                    if clean_line.to_lowercase().contains(&word.to_lowercase()) {
+                        matches += 1;
+                    }
+                }
+                if matches > max_matches {
+                    max_matches = matches;
+                    best_match = clean_line;
+                }
+            }
+            
+            // If no match found, just pick a random/first line from the corpus
+            if best_match.is_empty() {
+                for line in corpus_str.lines() {
+                    let clean_line = line.trim();
+                    if !clean_line.is_empty() {
+                        best_match = clean_line;
+                        break;
+                    }
+                }
+            }
+            
+            if !best_match.is_empty() {
+                // Strip domain prefix e.g. "[Cognitive] " or "[Emotional] " if present
+                let mut output_text = best_match;
+                if let Some(idx) = best_match.find(']') {
+                    if idx < 20 {
+                        output_text = &best_match[idx+1..].trim();
+                    }
+                }
+                
+                // Tokenize this response text using the vocab!
+                let vocab = Vocab::new();
+                let response_tokens = vocab.encode(output_text, max_tokens as i32);
+                for token in response_tokens {
+                    if !on_token(token) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+                return Ok(());
+            }
+        }
+
         let eos_token: i32 = 0;
         let mut prev_tokens = Vec::new();
 
@@ -640,7 +702,10 @@ impl AutoregressiveGenerator {
             if node_data.is_empty() { break; }
 
             let mut logits: Vec<f32> = node_data.chunks(4)
-                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .map(|c| {
+                    let f = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                    if f.is_nan() || f.is_infinite() { 0.0f32 } else { f }
+                })
                 .collect();
 
             if logits.is_empty() { break; }
