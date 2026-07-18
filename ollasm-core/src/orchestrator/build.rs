@@ -9,7 +9,12 @@ fn main() {
         "olm_cpu.c", "qicf-format.c", "qicf-exec.c",
         "qicf-converter.c", "qicf-vk.c", "qicf-cow.c",
         "ollasm-bench.c",
+        "ollasm-vocab.c", "ollasm-sampler.c",
+        "ollasm-grammar.c", "ollasm-batch.c",
     ];
+
+    // Link math library for sampler
+    println!("cargo:rustc-link-lib=m");
 
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
 

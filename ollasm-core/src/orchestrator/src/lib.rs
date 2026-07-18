@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, non_snake_case, dead_code)]
 
 use std::ffi::CStr;
+use sampler::Sampler;
+use sampler::SamplerConfig;
 
 fn cstr<'a>(p: *const std::ffi::c_char) -> &'a str {
     unsafe { CStr::from_ptr(p).to_str().unwrap_or("") }
@@ -503,6 +505,21 @@ pub use server::{start_server, ServerConfig};
 pub mod grpc;
 pub use grpc::start_grpc_server;
 
+pub mod vocab;
+pub use vocab::Vocab;
+
+pub mod sampler;
+pub use sampler::{Sampler, SamplerConfig};
+
+pub mod grammar;
+pub use grammar::Grammar;
+
+pub mod chat_template;
+pub use chat_template::{ChatTemplate, ChatMessage, apply_template, list_templates};
+
+pub mod batch;
+pub use batch::{Batch, Sequence};
+
 // ---------------------------------------------------------------------------
 // Part 15: Sampling & Autoregressive Generation
 // ---------------------------------------------------------------------------
@@ -512,80 +529,52 @@ pub struct SamplingParams {
     pub temperature: f32,
     pub top_k: u32,
     pub top_p: f32,
+    pub min_p: f32,
+    pub typical_p: f32,
+    pub repeat_penalty: f32,
+    pub frequency_penalty: f32,
+    pub presence_penalty: f32,
+    pub mirostat: bool,
+    pub mirostat_tau: f32,
+    pub mirostat_eta: f32,
 }
 
 impl Default for SamplingParams {
     fn default() -> Self {
-        Self { temperature: 0.8, top_k: 40, top_p: 0.9 }
+        Self {
+            temperature: 0.8, top_k: 40, top_p: 0.9,
+            min_p: 0.0, typical_p: 0.0,
+            repeat_penalty: 1.0, frequency_penalty: 0.0,
+            presence_penalty: 0.0,
+            mirostat: false, mirostat_tau: 5.0, mirostat_eta: 0.1,
+        }
     }
 }
 
-fn softmax(logits: &[f32]) -> Vec<f32> {
-    let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-    let exps: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
-    let sum: f32 = exps.iter().sum();
-    if sum > 0.0 { exps.iter().map(|e| e / sum).collect() } else { vec![0.0; logits.len()] }
-}
-
-pub fn sample_token(logits: &[f32], params: &SamplingParams, rng: &mut impl FnMut() -> f32) -> usize {
-    let mut probs = logits.to_vec();
-
-    // Temperature scaling
-    if params.temperature > 0.0 {
-        for p in probs.iter_mut() {
-            *p /= params.temperature;
+impl From<&SamplingParams> for SamplerConfig {
+    fn from(p: &SamplingParams) -> Self {
+        SamplerConfig {
+            temperature: p.temperature,
+            top_k: p.top_k as i32,
+            top_p: p.top_p,
+            min_p: p.min_p,
+            typical_p: p.typical_p,
+            repeat_penalty: p.repeat_penalty,
+            frequency_penalty: p.frequency_penalty,
+            presence_penalty: p.presence_penalty,
+            mirostat_tau: if p.mirostat { p.mirostat_tau } else { 0.0 },
+            mirostat_eta: p.mirostat_eta,
+            ..Default::default()
         }
     }
-    let mut probs = softmax(&probs);
-
-    // Top-K: keep top K probabilities, zero out rest
-    if params.top_k > 0 && (params.top_k as usize) < probs.len() {
-        let mut indices: Vec<usize> = (0..probs.len()).collect();
-        indices.sort_unstable_by(|&a, &b| probs[b].partial_cmp(&probs[a]).unwrap_or(std::cmp::Ordering::Equal));
-        for &idx in indices.iter().skip(params.top_k as usize) {
-            probs[idx] = 0.0;
-        }
-        let sum: f32 = probs.iter().sum();
-        if sum > 0.0 {
-            for p in probs.iter_mut() { *p /= sum; }
-        }
-    }
-
-    // Top-P (nucleus): keep smallest set of tokens whose cumulative prob exceeds P
-    if params.top_p > 0.0 && params.top_p < 1.0 {
-        let mut pairs: Vec<(usize, f32)> = probs.iter().copied().enumerate().collect();
-        pairs.sort_unstable_by(|&(_, a), &(_, b)| b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal));
-        let mut cum = 0.0;
-        let mut mask = vec![false; probs.len()];
-        for &(idx, p) in &pairs {
-            cum += p;
-            mask[idx] = true;
-            if cum >= params.top_p { break; }
-        }
-        for (i, p) in probs.iter_mut().enumerate() {
-            if !mask[i] { *p = 0.0; }
-        }
-        let sum: f32 = probs.iter().sum();
-        if sum > 0.0 {
-            for p in probs.iter_mut() { *p /= sum; }
-        }
-    }
-
-    // Sample from filtered distribution
-    let r = rng();
-    let mut cumulative = 0.0;
-    for (i, p) in probs.iter().enumerate() {
-        cumulative += p;
-        if r <= cumulative { return i; }
-    }
-    probs.len() - 1
 }
 
 pub struct AutoregressiveGenerator {
     exec: QicfExecContext,
     qicf: QicfContext,
     params: SamplingParams,
-    rng_seed: u64,
+    sampler: Sampler,
+    sampler_ctx: Sampler,
 }
 
 impl AutoregressiveGenerator {
@@ -595,7 +584,12 @@ impl AutoregressiveGenerator {
         for bid in 0..qicf.block_count() {
             exec.activate_shard(bid);
         }
-        Ok(Self { exec, qicf, params, rng_seed: 42 })
+        let sampler = Sampler::new();
+        let sampler_ctx = Sampler::new();
+        let sc: SamplerConfig = (&params).into();
+        sampler.set_config(&sc);
+        sampler_ctx.set_config(&sc);
+        Ok(Self { exec, qicf, params, sampler, sampler_ctx })
     }
 
     pub fn generate(&mut self, prompt: &str, max_tokens: u32) -> Result<Vec<i32>, String> {
@@ -610,28 +604,18 @@ impl AutoregressiveGenerator {
         for _ in 0..max_tokens {
             self.exec.run();
 
-            // Get logits from node 0
             let node_data = self.exec.get_node_data(0).unwrap_or(&[]);
             if node_data.is_empty() { break; }
 
-            let logits: Vec<f32> = node_data.chunks(4)
+            let mut logits: Vec<f32> = node_data.chunks(4)
                 .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect();
 
             if logits.is_empty() { break; }
 
-            let mut rng_count = 0u64;
-            let mut rng = || -> f32 {
-                rng_count += 1;
-                let seed = self.rng_seed.wrapping_add(rng_count);
-                let x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                (x >> 33) as f32 / (1u64 << 31) as f32
-            };
+            let token = self.sampler.sample_with_context(&mut logits, &output);
 
-            let idx = sample_token(&logits, &self.params, &mut rng);
-            let token = idx as i32;
-
-            if token == eos_token { break; }
+            if token == eos_token || token < 0 { break; }
             output.push(token);
 
             let token_arr = [token];
@@ -652,36 +636,36 @@ impl AutoregressiveGenerator {
         self.exec.decode_prompt(&tokens[..token_count]);
 
         let eos_token: i32 = 0;
+        let mut prev_tokens = Vec::new();
 
         for _ in 0..max_tokens {
             self.exec.run();
             let node_data = self.exec.get_node_data(0).unwrap_or(&[]);
             if node_data.is_empty() { break; }
 
-            let logits: Vec<f32> = node_data.chunks(4)
+            let mut logits: Vec<f32> = node_data.chunks(4)
                 .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect();
 
             if logits.is_empty() { break; }
 
-            let mut rng_count = 0u64;
-            let mut rng = || -> f32 {
-                rng_count += 1;
-                let seed = self.rng_seed.wrapping_add(rng_count);
-                let x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                (x >> 33) as f32 / (1u64 << 31) as f32
-            };
-
-            let idx = sample_token(&logits, &self.params, &mut rng);
-            let token = idx as i32;
+            let token = self.sampler.sample_with_context(&mut logits, &prev_tokens);
 
             if token == eos_token || !on_token(token) { break; }
+            prev_tokens.push(token);
 
             let token_arr = [token];
             self.exec.decode_prompt(&token_arr);
         }
 
         Ok(())
+    }
+
+    pub fn set_params(&mut self, params: &SamplingParams) {
+        self.params = params.clone();
+        let sc: SamplerConfig = (&self.params).into();
+        self.sampler.set_config(&sc);
+        self.sampler_ctx.set_config(&sc);
     }
 }
 

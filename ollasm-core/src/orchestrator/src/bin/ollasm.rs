@@ -1,6 +1,10 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use ollasm_orchestrator::{QicfContext, QicfExecContext, QicfConverter, QicfCowTrainingContext};
+use ollasm_orchestrator::{
+    QicfContext, QicfExecContext, QicfConverter, QicfCowTrainingContext,
+    Vocab, Sampler, SamplerConfig, Grammar, ChatTemplate, ChatMessage,
+    apply_template, list_templates,
+};
 use ollasm_orchestrator::BenchmarkResult;
 
 #[derive(Parser)]
@@ -29,6 +33,12 @@ enum Commands {
         prompt: String,
         #[arg(long, default_value = "256")]
         max_tokens: u32,
+        #[arg(long, default_value = "0.8")]
+        temperature: f32,
+        #[arg(long, default_value = "40")]
+        top_k: u32,
+        #[arg(long, default_value = "0.9")]
+        top_p: f32,
     },
     /// Live-training loop on a QICF model
     Train {
@@ -54,6 +64,8 @@ enum Commands {
         host: String,
         #[arg(long, default_value_t = 8080)]
         port: u16,
+        #[arg(long)]
+        chat_template: Option<String>,
     },
     /// Bidirectional sandwich generation (DNA/RNA-like synthesis)
     Sandwich {
@@ -75,6 +87,31 @@ enum Commands {
         #[arg(long)]
         memory: bool,
     },
+    /// Tokenize text using the vocabulary
+    Tokenize {
+        #[arg(short, long)]
+        model: PathBuf,
+        #[arg(short, long)]
+        text: String,
+    },
+    /// Interactive chat with a QICF model
+    Chat {
+        #[arg(short, long)]
+        model: PathBuf,
+        #[arg(long, default_value = "llama3")]
+        template: String,
+        #[arg(long, default_value = "256")]
+        max_tokens: u32,
+        #[arg(long, default_value = "0.8")]
+        temperature: f32,
+    },
+    /// List available chat templates
+    ListTemplates,
+    /// Parse and test a GBNF grammar
+    GrammarCheck {
+        #[arg(short, long)]
+        grammar: PathBuf,
+    },
 }
 
 fn main() {
@@ -82,18 +119,26 @@ fn main() {
     match cli.command {
         Commands::Compile { input, output, grid_scale } =>
             cmd_compile(&input, output.as_deref(), grid_scale),
-        Commands::Run { model, prompt, max_tokens } =>
-            cmd_run(&model, &prompt, max_tokens),
+        Commands::Run { model, prompt, max_tokens, temperature, top_k, top_p } =>
+            cmd_run(&model, &prompt, max_tokens, temperature, top_k, top_p),
         Commands::Train { model, data, steps } =>
             cmd_train(&model, &data, steps),
         Commands::Inspect { model, verbose } =>
             cmd_inspect(&model, verbose),
-        Commands::Serve { model, host, port } =>
-            cmd_serve(model.as_deref(), &host, port),
+        Commands::Serve { model, host, port, chat_template } =>
+            cmd_serve(model.as_deref(), &host, port, chat_template.as_deref()),
         Commands::Sandwich { model, left, right, middle } =>
             cmd_sandwich(&model, &left, &right, middle),
         Commands::Benchmark { cpu, gpu, memory } =>
             cmd_benchmark(cpu, gpu, memory),
+        Commands::Tokenize { model, text } =>
+            cmd_tokenize(&model, &text),
+        Commands::Chat { model, template, max_tokens, temperature } =>
+            cmd_chat(&model, &template, max_tokens, temperature),
+        Commands::ListTemplates =>
+            cmd_list_templates(),
+        Commands::GrammarCheck { grammar } =>
+            cmd_grammar_check(&grammar),
     }
 }
 
@@ -142,56 +187,28 @@ fn cmd_compile(input: &std::path::Path, output: Option<&std::path::Path>, grid_s
     }
 }
 
-fn cmd_run(model: &std::path::Path, prompt: &str, max_tokens: u32) {
+fn cmd_run(model: &std::path::Path, prompt: &str, max_tokens: u32,
+           temperature: f32, top_k: u32, top_p: f32) {
     let model_str = model.to_string_lossy();
-
-    // Load QICF context first to enumerate blocks
-    let qicf = match QicfContext::load(&model_str) {
-        Ok(c) => c,
-        Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
-    };
-
-    let exec = match QicfExecContext::new(&model_str) {
-        Ok(c) => c,
-        Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
-    };
-
-    // Auto-activate all blocks as shards
-    let block_count = qicf.block_count();
-    let mut activated = 0u32;
-    for bid in 0..block_count {
-        if exec.activate_shard(bid) { activated += 1; }
-    }
-
-    let tokens: Vec<i32> = prompt.bytes().map(|b| b as i32).collect();
-    let token_count = tokens.len().min(2048);
-    let tokens = &tokens[..token_count];
-
     println!("Model: {}", model.display());
-    println!("Prompt: {} ({} tokens, max_tokens={})",
-             if prompt.len() > 80 { format!("{}...", &prompt[..80]) } else { prompt.to_string() },
-             token_count, max_tokens);
-    println!("Shards activated: {activated}/{block_count}");
 
-    exec.decode_prompt(tokens);
-    exec.run();
+    let params = ollasm_orchestrator::SamplingParams {
+        temperature, top_k, top_p,
+        ..Default::default()
+    };
+    let mut gen = match ollasm_orchestrator::AutoregressiveGenerator::new(&model_str, params) {
+        Ok(g) => g,
+        Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
+    };
 
-    let active = exec.active_shard_count();
-    println!("Active shards after run: {active}");
-
-    // Show node data from each shard
-    let ncnt = qicf.total_nodes();
-    for i in 0..ncnt.min(5) {
-        if let Some(data) = exec.get_node_data(i) {
-            let info = qicf.get_node(i);
-            println!("  Node[{i}] {} bytes (csum=0x{:x}):", data.len(), info.checksum);
-            let show = data.len().min(32);
-            for chunk in data[..show].chunks(16) {
-                print!("    ");
-                for b in chunk { print!("{b:02x} "); }
-                println!();
-            }
+    match gen.generate(prompt, max_tokens) {
+        Ok(tokens) => {
+            let output: String = tokens.iter()
+                .map(|&t| std::char::from_u32(t as u32).unwrap_or('?'))
+                .collect();
+            println!("Generated ({} tokens):\n{}", tokens.len(), output);
         }
+        Err(e) => { eprintln!("Generation error: {e}"); }
     }
 }
 
@@ -376,18 +393,25 @@ fn cmd_sandwich(model: &std::path::Path, left: &str, right: &str, middle: u32) {
     }
 }
 
-fn cmd_serve(model: Option<&std::path::Path>, host: &str, port: u16) {
+fn cmd_serve(model: Option<&std::path::Path>, host: &str, port: u16,
+             chat_template: Option<&str>) {
     let model_path = model.map(|p| p.to_string_lossy().to_string());
     let grpc_port = port + 1;
     println!("Starting ollasm API server on http://{host}:{port}");
     println!("gRPC server on {host}:{grpc_port}");
     println!("Model: {}", model_path.as_deref().unwrap_or("(none)"));
+    if let Some(tmpl) = chat_template {
+        println!("Chat template: {tmpl}");
+    }
     println!("Endpoints:");
     println!("  GET  /health");
     println!("  GET  /v1/models");
     println!("  POST /v1/chat/completions  (set stream=true for SSE)");
     println!("  gRPC ollasm.OllasmService at {host}:{grpc_port}");
-    let config = ollasm_orchestrator::ServerConfig { model_path: model_path.clone() };
+    let config = ollasm_orchestrator::ServerConfig {
+        model_path: model_path.clone(),
+        chat_template: chat_template.map(|s| s.to_string()),
+    };
     let rt = tokio::runtime::Runtime::new().expect("Failed to create runtime");
     rt.block_on(async {
         let http_handle = tokio::spawn(async {
@@ -404,4 +428,82 @@ fn cmd_serve(model: Option<&std::path::Path>, host: &str, port: u16) {
             _ = grpc_handle => {},
         }
     });
+}
+
+fn cmd_tokenize(model: &std::path::Path, text: &str) {
+    let model_str = model.to_string_lossy();
+    let ctx = match QicfContext::load(&model_str) {
+        Ok(c) => c,
+        Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
+    };
+    let vocab = Vocab::new();
+    let tokens = vocab.encode(text, 2048);
+    println!("Text: {text}");
+    println!("Tokens ({}): {:?}", tokens.len(), tokens);
+    let decoded = vocab.decode(&tokens);
+    println!("Roundtrip: {decoded}");
+}
+
+fn cmd_chat(model: &std::path::Path, template: &str, max_tokens: u32, temperature: f32) {
+    use std::io::{self, BufRead, Write};
+
+    let model_str = model.to_string_lossy();
+    let params = ollasm_orchestrator::SamplingParams {
+        temperature,
+        ..Default::default()
+    };
+    let mut gen = match ollasm_orchestrator::AutoregressiveGenerator::new(&model_str, params) {
+        Ok(g) => g,
+        Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
+    };
+    let mut messages = Vec::new();
+    messages.push(ChatMessage::new("system", &format!("You are a helpful assistant. Respond concisely.")));
+    println!("Chat started (template: {template}, /bye to quit)");
+
+    let stdin = io::stdin();
+    loop {
+        print!("\nYou: ");
+        io::stdout().flush().ok();
+        let mut input = String::new();
+        if stdin.lock().read_line(&mut input).is_err() || input.trim() == "/bye" {
+            break;
+        }
+        messages.push(ChatMessage::new("user", input.trim()));
+        let prompt = apply_template(template, &messages);
+        messages.push(ChatMessage::new("assistant", String::new()));
+
+        print!("Assistant: ");
+        io::stdout().flush().ok();
+        let mut response = String::new();
+        let _ = gen.generate_streaming(&prompt, max_tokens, |token| {
+            let c = std::char::from_u32(token as u32).unwrap_or('?');
+            print!("{c}");
+            io::stdout().flush().ok();
+            response.push(c);
+            true
+        });
+        println!();
+        if let Some(last) = messages.last_mut() {
+            last.content = response;
+        }
+    }
+}
+
+fn cmd_list_templates() {
+    println!("Available chat templates:");
+    for name in list_templates() {
+        println!("  {name}");
+    }
+}
+
+fn cmd_grammar_check(grammar: &std::path::Path) {
+    let source = match std::fs::read_to_string(grammar) {
+        Ok(s) => s,
+        Err(e) => { eprintln!("Error reading {}: {e}", grammar.display()); std::process::exit(1); }
+    };
+    let mut g = Grammar::new();
+    match g.parse(&source) {
+        Ok(()) => println!("Grammar OK: {} parsed and compiled", grammar.display()),
+        Err(e) => { eprintln!("Grammar error: {e}"); std::process::exit(1); }
+    }
 }

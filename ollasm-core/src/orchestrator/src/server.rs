@@ -12,6 +12,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct ServerConfig {
     pub model_path: Option<String>,
+    pub chat_template: Option<String>,
 }
 
 #[derive(Clone)]
@@ -81,12 +82,16 @@ struct HealthResponse {
     model: String,
 }
 
-fn create_prompt(messages: &[ChatMessage]) -> String {
-    messages
-        .iter()
-        .map(|m| format!("{}: {}", m.role, m.content))
-        .collect::<Vec<_>>()
-        .join("\n")
+fn create_prompt(messages: &[ChatMessage], tmpl: &Option<String>) -> String {
+    if let Some(name) = tmpl {
+        crate::apply_template(name, messages)
+    } else {
+        messages
+            .iter()
+            .map(|m| format!("{}: {}", m.role, m.content))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 fn run_inference(model_path: &str, prompt: &str, max_tokens: u32,
@@ -136,7 +141,7 @@ async fn chat_completion(
     if req.stream.unwrap_or(false) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let prompt = create_prompt(&req.messages);
+    let prompt = create_prompt(&req.messages, &st.config.chat_template);
     let token_count = prompt.len() as u32;
     let max_tokens = req.max_tokens.unwrap_or(256);
     let temperature = req.temperature.unwrap_or(0.8);
@@ -181,7 +186,8 @@ async fn chat_completion_stream(
     let (tx, rx) = mpsc::channel::<Result<Event, std::convert::Infallible>>(100);
 
     let model_path = st.config.model_path.clone();
-    let prompt = create_prompt(&req.messages);
+    let chat_template = st.config.chat_template.clone();
+    let prompt = create_prompt(&req.messages, &chat_template);
     let max_tokens = req.max_tokens.unwrap_or(256);
     let temperature = req.temperature.unwrap_or(0.8);
     let top_k = req.top_k.unwrap_or(40);
