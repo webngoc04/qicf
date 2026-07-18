@@ -117,6 +117,7 @@ uint64_t qicf_add_block(struct qicf_context *ctx, const struct qicf_block_info *
     entry->info.min_coord = block->min_coord;
     entry->info.max_coord = block->max_coord;
     entry->info.tag_hash = block->tag_hash;
+    entry->info.domain = block->domain;
     entry->first_node_id = ctx->n_nodes;
     entry->node_count = 0;
     ctx->header.total_blocks = ++ctx->n_blocks;
@@ -356,12 +357,16 @@ static bool qicf_write_blocks(struct qicf_writer *w,
             return false;
         if (fwrite(&blocks[i].info.tag_hash, sizeof(uint64_t), 1, w->file) != 1)
             return false;
+        uint32_t dom = blocks[i].info.domain;
+        if (fwrite(&dom, sizeof(uint32_t), 1, w->file) != 1)
+            return false;
         if (fwrite(&blocks[i].first_node_id, sizeof(uint64_t), 1, w->file) != 1)
             return false;
         if (fwrite(&blocks[i].node_count, sizeof(uint64_t), 1, w->file) != 1)
             return false;
         w->offset += QICF_BLOCK_NAME_LEN + QICF_DESC_LEN +
-                     sizeof(struct qicf_coord) * 2 + sizeof(uint64_t) * 3;
+                     sizeof(struct qicf_coord) * 2 + sizeof(uint64_t) * 3 +
+                     sizeof(uint32_t);
     }
     return true;
 }
@@ -599,6 +604,7 @@ struct qicf_context *qicf_init_from_buffer(const void *data, size_t size) {
             memcpy(&ctx->blocks[i].info.max_coord, r.data + r.offset, sizeof(struct qicf_coord));
             r.offset += sizeof(struct qicf_coord);
             ctx->blocks[i].info.tag_hash = qicf_read_u64(&r);
+            ctx->blocks[i].info.domain = qicf_read_u32(&r);
             ctx->blocks[i].first_node_id = qicf_read_u64(&r);
             ctx->blocks[i].node_count = qicf_read_u64(&r);
         }

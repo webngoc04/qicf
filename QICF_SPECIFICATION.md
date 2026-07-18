@@ -3,7 +3,7 @@
 To make it easier for AI developers to process and build the project step-by-step, the QICF specification has been split into modular files:
 
 1. **[Part 1: Overview & Architecture](spec/01_overview.md)**: High-level vision, tech stack roles, and folder structures.
-2. **[Part 2: File Format & Layout](spec/02_format_layout.md)**: Binary magic bytes, fixed header schema, B-Tree index, and 3D coordinate-based dynamic quantization.
+2. **[Part 2: File Format & Layout](spec/02_format_layout.md)**: Binary magic bytes, fixed header schema, B-Tree index, 3D coordinate-based dynamic quantization, and three-domain knowledge classification (linguistic, cognitive, emotional).
 3. **[Part 3: Execution & Vulkan Ray-Tracing](spec/03_execution_vulkan.md)**: Memory-mapping pipeline, 2D-to-3D projection, and hardware ray-query (Vulkan RT) node activations.
 4. **[Part 4: CoW & Live-Training](spec/04_cow_training.md)**: Dynamic live-tuning, node-level checksums, and BTRFS-inspired Copy-on-Write rollback structures.
 5. **[Part 5: Go Plugins & Verification Engine](spec/05_plugins.md)**: Model Context Protocol (MCP) plugins, multi-source consensus cross-verification, and semantic distillation.
@@ -28,4 +28,6 @@ These documents trace the historical discussions, gap analyses, and architectura
 - **[Part 10: Go Plugin Consensus & Logical Verification Gaps](spec/discussions/10_plugins_verification_discussion.md)**
 - **[Part 11: Copy-on-Write (CoW) Disk Persistence Gaps](spec/discussions/11_cow_disk_discussion.md)**
 - **[Part 12: CPU Assembly Kernel Dispatch Ordering Bugs](spec/discussions/12_cpu_dispatch_discussion.md)**
+- **[Part 23: Meso-Level Three-Domain Interaction & Routing Gaps](spec/discussions/23_meso_domains_interaction.md)**
+
 

@@ -69,6 +69,7 @@ int main() {
     strcpy(block1.name, "attention");
     block1.min_coord = (struct qicf_coord){-10, -10, -10};
     block1.max_coord = (struct qicf_coord){10, 10, 10};
+    block1.domain = QICF_DOMAIN_COGNITIVE;
     qicf_add_block(model_ctx, &block1);
 
     struct qicf_block_info block2;
@@ -76,6 +77,7 @@ int main() {
     strcpy(block2.name, "ffn");
     block2.min_coord = (struct qicf_coord){-5, -5, -5};
     block2.max_coord = (struct qicf_coord){5, 5, 5};
+    block2.domain = QICF_DOMAIN_LINGUISTIC;
     qicf_add_block(model_ctx, &block2);
 
     struct qicf_vk_aabb aabbs[2];

@@ -161,7 +161,8 @@ struct qicf_block_info qicf_conv_create_block(
     struct qicf_conv_context *ctx,
     const char *name,
     const char *description,
-    const struct qicf_conv_3d_mapping *mapping) {
+    const struct qicf_conv_3d_mapping *mapping,
+    uint32_t domain) {
 
     struct qicf_block_info binfo;
     memset(&binfo, 0, sizeof(binfo));
@@ -174,6 +175,7 @@ struct qicf_block_info qicf_conv_create_block(
     binfo.max_coord.x = mapping->x + mapping->extent_x;
     binfo.max_coord.y = mapping->y + mapping->extent_y;
     binfo.max_coord.z = mapping->z + mapping->extent_z;
+    binfo.domain = domain;
 
     uint64_t hash_input = (uint64_t)mapping->x ^
                          ((uint64_t)mapping->y << 16) ^

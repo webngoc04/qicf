@@ -45,6 +45,7 @@ mod ffi {
         pub min_coord: qicf_coord,
         pub max_coord: qicf_coord,
         pub tag_hash: u64,
+        pub domain: u32,
     }
 
     #[repr(C)]
@@ -717,6 +718,9 @@ const FLAG_ROUTE_SPATIAL: u64 = 1 << 1;
 const FLAG_ROUTE_HYBRID: u64 = 1 << 2;
 const FLAG_ADAPTIVE_QUANT: u64 = 1 << 3;
 const FLAG_COW_TRAINING: u64 = 1 << 4;
+const FLAG_DOMAIN_LINGUISTIC: u64 = 1 << 5;
+const FLAG_DOMAIN_COGNITIVE: u64 = 1 << 6;
+const FLAG_DOMAIN_EMOTIONAL: u64 = 1 << 7;
 
 fn flag_name(flag: u64) -> &'static str {
     if flag == FLAG_ROUTE_SEMANTIC { "ROUTE_SEMANTIC" }
@@ -724,6 +728,9 @@ fn flag_name(flag: u64) -> &'static str {
     else if flag == FLAG_ROUTE_HYBRID { "ROUTE_HYBRID" }
     else if flag == FLAG_ADAPTIVE_QUANT { "ADAPTIVE_QUANT" }
     else if flag == FLAG_COW_TRAINING { "COW_TRAINING" }
+    else if flag == FLAG_DOMAIN_LINGUISTIC { "DOMAIN_LINGUISTIC" }
+    else if flag == FLAG_DOMAIN_COGNITIVE { "DOMAIN_COGNITIVE" }
+    else if flag == FLAG_DOMAIN_EMOTIONAL { "DOMAIN_EMOTIONAL" }
     else { "UNKNOWN" }
 }
 
@@ -746,6 +753,10 @@ pub fn block_name(info: &ffi::qicf_block_info) -> String {
     String::from_utf8_lossy(&bytes).to_string()
 }
 
+pub fn block_domain(info: &ffi::qicf_block_info) -> &'static str {
+    domain_name(info.domain)
+}
+
 pub fn block_desc(info: &ffi::qicf_block_info) -> String {
     let bytes: Vec<u8> = info.description.iter()
         .take_while(|&&b| b != 0)
@@ -756,6 +767,19 @@ pub fn block_desc(info: &ffi::qicf_block_info) -> String {
 
 pub fn quant_type_name(t: ffi::olm_type) -> &'static str {
     Quantizer::type_name(t)
+}
+
+pub const DOMAIN_LINGUISTIC: u32 = 0;
+pub const DOMAIN_COGNITIVE: u32 = 1;
+pub const DOMAIN_EMOTIONAL: u32 = 2;
+
+pub fn domain_name(domain: u32) -> &'static str {
+    match domain {
+        DOMAIN_LINGUISTIC => "linguistic (chữ)",
+        DOMAIN_COGNITIVE => "cognitive (tri thức)",
+        DOMAIN_EMOTIONAL => "emotional (cảm xúc)",
+        _ => "unknown",
+    }
 }
 
 #[cfg(test)]

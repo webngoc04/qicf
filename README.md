@@ -15,6 +15,12 @@ To achieve maximum performance, portability, and ultimate control over the execu
   - **Go**: Leverages its agility and concurrency for plugins (e.g., Model Context Protocol (MCP) integrations) and future extensibility.
 - **Design Philosophy**: Pure, hand-written implementations avoiding any external libraries or frameworks.
 
+## Three-Domain Knowledge Architecture
+Knowledge Blocks in QICF are tagged with one of three primary functional domains:
+- **Linguistic/Textual Domain (chữ)**: Raw lexical tokens, syntactic mappings, formatting rules, and vocabulary metadata.
+- **Cognitive/Knowledge Domain (tri thức)**: Factual knowledge, logical structures, and semantic relations. Micro-level weights are organized into spatial clusters based on conceptual proximity.
+- **Emotional/Synthesis Domain (cảm xúc)**: Emotional tones, stylistic execution, processing biases, and creative/adaptive synthesis pathways.
+
 ## Project Structure
 ```text
 .
@@ -56,6 +62,8 @@ To achieve maximum performance, portability, and ultimate control over the execu
 - **[Part 10: Go Plugin Consensus & Verification Gaps](spec/discussions/10_plugins_verification_discussion.md)**
 - **[Part 11: CoW Disk Persistence Gaps](spec/discussions/11_cow_disk_discussion.md)**
 - **[Part 12: CPU Dispatch Ordering Bugs](spec/discussions/12_cpu_dispatch_discussion.md)**
+- **[Part 23: Meso-Level Three-Domain Interaction & Routing Gaps](spec/discussions/23_meso_domains_interaction.md)**
+
 
 ## Implementation Status
 

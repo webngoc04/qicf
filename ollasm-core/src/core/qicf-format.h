@@ -24,6 +24,15 @@
 #define QICF_ALGO_BIT_ROUTE_HYBRID     (1ULL << 2)
 #define QICF_ALGO_BIT_ADAPTIVE_QUANT   (1ULL << 3)
 #define QICF_ALGO_BIT_COW_TRAINING     (1ULL << 4)
+#define QICF_ALGO_BIT_DOMAIN_LINGUISTIC (1ULL << 5)
+#define QICF_ALGO_BIT_DOMAIN_COGNITIVE  (1ULL << 6)
+#define QICF_ALGO_BIT_DOMAIN_EMOTIONAL  (1ULL << 7)
+
+enum qicf_domain {
+    QICF_DOMAIN_LINGUISTIC = 0,
+    QICF_DOMAIN_COGNITIVE  = 1,
+    QICF_DOMAIN_EMOTIONAL  = 2,
+};
 
 struct qicf_header {
     char     magic[4];
@@ -49,6 +58,7 @@ struct qicf_block_info {
     struct   qicf_coord min_coord;
     struct   qicf_coord max_coord;
     uint64_t tag_hash;
+    uint32_t domain;
 };
 
 struct qicf_node_info {

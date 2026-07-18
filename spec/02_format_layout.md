@@ -26,11 +26,14 @@ To ensure predictability, fast parsing without heap allocation overhead, and pre
 
 ## 3. Hierarchical Layout
 QICF structures weights in a three-tier hierarchical representation:
-1. **Global Model Container (Macro Level)**: Bound by the file file limits, containing the global header and global routing tables.
-2. **Knowledge Blocks (Medium/Meso Level)**: Large logical units representing specialized concepts. Contains descriptions, semantic attributes, and coordinate boundaries for sub-nodes.
+1. **Global Model Container (Macro Level)**: Bound by the file limits, containing the global header and global routing tables.
+2. **Knowledge Blocks (Medium/Meso Level)**: Large logical units representing specialized concepts. Contains descriptions, semantic attributes, and coordinate boundaries for sub-nodes. At this level, the container defines and groups knowledge into three primary functional domains using metadata tags:
+   - **Linguistic/Textual Domain (chữ)**: Governs raw lexical tokens, syntactic mappings, structural formatting rules, and vocabulary metadata.
+   - **Cognitive/Knowledge Domain (tri thức)**: Encapsulates factual knowledge, logical structures, and semantic relations. Under this domain, the micro-level weights are organized into spatial clusters based on conceptual proximity. Each Knowledge Block is tagged with domain-specific metadata (e.g., `mathematics`, `history`, `code_synthesis`) to define the precise field of knowledge represented by that cluster.
+   - **Emotional/Synthesis Domain (cảm xúc)**: Regulates emotional tones, stylistic execution, processing biases, and creative/adaptive synthesis pathways.
 3. **Core Knowledge Nodes (Micro Level)**: Small, deep units containing the actual quantized weights. Indexable via:
    - **Tag**: Semantic hash.
-   - **Coordinates**: Spatial 3D coordinates $(x, y, z)$ indicating their position within the hybrid semantic and neural grid space.
+   - **Coordinates**: Spatial 3D coordinates $(x, y, z)$ indicating their position within the hybrid semantic and neural grid space. Under the Cognitive domain, these nodes are grouped into spatial clusters mapped within the parent Knowledge Block's coordinate boundaries.
 
 ## 4. Multi-dimensional Quantization & 3D Coordinates
 - **Overlapping Clusters**: Nodes representing similar concepts are grouped in 3D clusters that can overlap. They are isolated and organized by their parent Knowledge Blocks.
