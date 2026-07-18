@@ -1,8 +1,6 @@
 #![allow(non_camel_case_types, non_snake_case, dead_code)]
 
 use std::ffi::CStr;
-use sampler::Sampler;
-use sampler::SamplerConfig;
 
 fn cstr<'a>(p: *const std::ffi::c_char) -> &'a str {
     unsafe { CStr::from_ptr(p).to_str().unwrap_or("") }
@@ -118,7 +116,7 @@ mod ffi {
         pub fn qicf_vk_create_matmul_pipeline(ctx: *mut c_void) -> bool;
         pub fn qicf_vk_create_software_ray_pipeline(ctx: *mut c_void) -> bool;
         pub fn qicf_vk_has_software_fallback_pipeline(ctx: *const c_void) -> bool;
-        pub fn qicf_vk_dispatch_software_rays(ctx: *mut c_void, rays: *const c_void, num_rays: u64, hits: *mut c_void, out_active: *mut u64) -> bool;
+        pub fn qicf_vk_dispatch_software_rays(ctx: *mut c_void, model_ctx: *const c_void, rays: *const c_void, num_rays: u64, hits: *mut c_void, out_active: *mut u64) -> bool;
 
         pub fn qicf_cow_init(ctx: *mut c_void) -> *mut c_void;
         pub fn qicf_cow_free(tc: *mut c_void);
@@ -137,8 +135,8 @@ mod ffi {
         pub fn qicf_exec_vram_pruned_bytes(ctx: *const c_void) -> u64;
         pub fn qicf_exec_vram_sleep_count(ctx: *const c_void) -> u64;
 
-        pub fn ollasm_bench_cpu() -> ffi::BenchResult;
-        pub fn ollasm_bench_memory() -> ffi::BenchResult;
+        pub fn ollasm_bench_cpu() -> BenchResult;
+        pub fn ollasm_bench_memory() -> BenchResult;
     }
 
     #[repr(C)]
@@ -482,10 +480,11 @@ impl QicfVkContext {
         unsafe { ffi::qicf_vk_has_software_fallback_pipeline(self.inner as *const _) }
     }
 
-    pub fn dispatch_software_rays(&self, rays: &[u8], num_rays: u64, hits: &mut [u8], out_active: &mut u64) -> bool {
+    pub fn dispatch_software_rays(&self, model_ctx: *const std::ffi::c_void, rays: &[u8], num_rays: u64, hits: &mut [u8], out_active: &mut u64) -> bool {
         unsafe {
             ffi::qicf_vk_dispatch_software_rays(
                 self.inner,
+                model_ctx,
                 rays.as_ptr() as *const _,
                 num_rays,
                 hits.as_mut_ptr() as *mut _,
@@ -574,7 +573,6 @@ pub struct AutoregressiveGenerator {
     qicf: QicfContext,
     params: SamplingParams,
     sampler: Sampler,
-    sampler_ctx: Sampler,
 }
 
 impl AutoregressiveGenerator {
@@ -585,11 +583,9 @@ impl AutoregressiveGenerator {
             exec.activate_shard(bid);
         }
         let sampler = Sampler::new();
-        let sampler_ctx = Sampler::new();
         let sc: SamplerConfig = (&params).into();
         sampler.set_config(&sc);
-        sampler_ctx.set_config(&sc);
-        Ok(Self { exec, qicf, params, sampler, sampler_ctx })
+        Ok(Self { exec, qicf, params, sampler })
     }
 
     pub fn generate(&mut self, prompt: &str, max_tokens: u32) -> Result<Vec<i32>, String> {
@@ -665,7 +661,6 @@ impl AutoregressiveGenerator {
         self.params = params.clone();
         let sc: SamplerConfig = (&self.params).into();
         self.sampler.set_config(&sc);
-        self.sampler_ctx.set_config(&sc);
     }
 }
 

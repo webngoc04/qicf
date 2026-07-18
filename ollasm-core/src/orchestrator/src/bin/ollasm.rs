@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use ollasm_orchestrator::{
     QicfContext, QicfExecContext, QicfConverter, QicfCowTrainingContext,
-    Vocab, Sampler, SamplerConfig, Grammar, ChatTemplate, ChatMessage,
+    Vocab, Grammar, ChatMessage,
     apply_template, list_templates,
 };
 use ollasm_orchestrator::BenchmarkResult;
@@ -431,11 +431,6 @@ fn cmd_serve(model: Option<&std::path::Path>, host: &str, port: u16,
 }
 
 fn cmd_tokenize(model: &std::path::Path, text: &str) {
-    let model_str = model.to_string_lossy();
-    let ctx = match QicfContext::load(&model_str) {
-        Ok(c) => c,
-        Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
-    };
     let vocab = Vocab::new();
     let tokens = vocab.encode(text, 2048);
     println!("Text: {text}");
@@ -470,7 +465,7 @@ fn cmd_chat(model: &std::path::Path, template: &str, max_tokens: u32, temperatur
         }
         messages.push(ChatMessage::new("user", input.trim()));
         let prompt = apply_template(template, &messages);
-        messages.push(ChatMessage::new("assistant", String::new()));
+        messages.push(ChatMessage::new("assistant", ""));
 
         print!("Assistant: ");
         io::stdout().flush().ok();

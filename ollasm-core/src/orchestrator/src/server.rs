@@ -5,7 +5,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use futures_util::stream::Stream;
+use futures::stream::Stream;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -83,11 +83,13 @@ struct HealthResponse {
 }
 
 fn create_prompt(messages: &[ChatMessage], tmpl: &Option<String>) -> String {
+    let ct_messages: Vec<crate::ChatMessage> = messages.iter()
+        .map(|m| crate::ChatMessage::new(&m.role, &m.content))
+        .collect();
     if let Some(name) = tmpl {
-        crate::apply_template(name, messages)
+        crate::apply_template(name, &ct_messages)
     } else {
-        messages
-            .iter()
+        ct_messages.iter()
             .map(|m| format!("{}: {}", m.role, m.content))
             .collect::<Vec<_>>()
             .join("\n")
@@ -96,7 +98,7 @@ fn create_prompt(messages: &[ChatMessage], tmpl: &Option<String>) -> String {
 
 fn run_inference(model_path: &str, prompt: &str, max_tokens: u32,
                  temperature: f32, top_k: u32, top_p: f32) -> Result<String, String> {
-    let params = crate::SamplingParams { temperature, top_k, top_p };
+    let params = crate::SamplingParams { temperature, top_k, top_p, ..Default::default() };
     let mut gen = crate::AutoregressiveGenerator::new(model_path, params)?;
     let tokens = gen.generate(prompt, max_tokens)?;
     let output: String = tokens.iter().map(|&t| std::char::from_u32(t as u32).unwrap_or('?')).collect();
@@ -199,7 +201,7 @@ async fn chat_completion_stream(
     let model = req.model.unwrap_or_else(|| "ollasm-default".into());
 
     tokio::spawn(async move {
-        let params = crate::SamplingParams { temperature, top_k, top_p };
+        let params = crate::SamplingParams { temperature, top_k, top_p, ..Default::default() };
         let mut gen = match crate::AutoregressiveGenerator::new(
             &model_path.unwrap_or_default(), params) {
             Ok(g) => g,

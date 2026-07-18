@@ -110,6 +110,7 @@ bool qicf_vk_create_software_ray_pipeline(struct qicf_vk_context *ctx);
 bool qicf_vk_has_software_fallback_pipeline(struct qicf_vk_context *ctx);
 
 bool qicf_vk_dispatch_software_rays(struct qicf_vk_context *ctx,
+                                     struct qicf_context *model_ctx,
                                      const struct qicf_vk_ray *rays,
                                      uint64_t num_rays,
                                      struct qicf_vk_hit *hits,

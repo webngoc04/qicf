@@ -1106,6 +1106,7 @@ bool qicf_vk_create_software_ray_pipeline(struct qicf_vk_context *ctx) {
 }
 
 bool qicf_vk_dispatch_software_rays(struct qicf_vk_context *ctx,
+                                     struct qicf_context *model_ctx,
                                      const struct qicf_vk_ray *rays,
                                      uint64_t num_rays,
                                      struct qicf_vk_hit *hits,
@@ -1114,17 +1115,18 @@ bool qicf_vk_dispatch_software_rays(struct qicf_vk_context *ctx,
     if (!ctx->software_ray_pipeline.valid) return false;
     if (num_rays == 0 || num_rays > QICF_VK_MAX_RAYS) return false;
 
-    int slot_rays = qicf_vk_alloc_buffer_slot(ctx);
-    int slot_bvh = qicf_vk_alloc_buffer_slot(ctx);
-    int slot_hits = qicf_vk_alloc_buffer_slot(ctx);
-    int slot_blocks = qicf_vk_alloc_buffer_slot(ctx);
+    struct qicf_vk_model_data *md = model_ctx ? model_ctx->backend_data : NULL;
+    if (!md || !md->valid) return false;
 
-    if (slot_rays < 0 || slot_bvh < 0 || slot_hits < 0 || slot_blocks < 0)
+    // Only rays and hits are per-dispatch; bvh, blocks, nodemap are persistent
+    int slot_rays = qicf_vk_alloc_buffer_slot(ctx);
+    int slot_hits = qicf_vk_alloc_buffer_slot(ctx);
+
+    if (slot_rays < 0 || slot_hits < 0)
         return false;
 
     size_t rays_size = sizeof(struct qicf_vk_ray) * num_rays;
     size_t hits_size = sizeof(struct qicf_vk_hit) * num_rays;
-    size_t bvh_size = QICF_VK_MAX_BLOCKS * 4096;
 
     if (!qicf_vk_create_buffer(ctx, rays_size,
                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -1134,34 +1136,25 @@ bool qicf_vk_dispatch_software_rays(struct qicf_vk_context *ctx,
                                 &ctx->buffers[slot_rays]))
         return false;
 
-    if (!qicf_vk_create_buffer(ctx, bvh_size,
-                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                &ctx->buffers[slot_bvh]))
-        return false;
-
     if (!qicf_vk_create_buffer(ctx, hits_size,
                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                &ctx->buffers[slot_hits]))
+                                &ctx->buffers[slot_hits])) {
+        qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_rays]);
         return false;
-
-    if (!qicf_vk_create_buffer(ctx, 4096,
-                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                &ctx->buffers[slot_blocks]))
-        return false;
+    }
 
     memcpy(ctx->buffers[slot_rays].mapped, rays, rays_size);
     memset(ctx->buffers[slot_hits].mapped, 0, hits_size);
 
+    // Bind persistent buffers from model_data (BVH, blocks, nodemap)
     VkBuffer bufs[] = {
         ctx->buffers[slot_rays].buf,
-        ctx->buffers[slot_bvh].buf,
+        md->bvh_buffer.buf,
         ctx->buffers[slot_hits].buf,
-        ctx->buffers[slot_blocks].buf,
+        md->blocks_buffer.buf,
     };
 
     VkDescriptorSetLayoutBinding bindings[] = {
@@ -1178,7 +1171,7 @@ bool qicf_vk_dispatch_software_rays(struct qicf_vk_context *ctx,
         uint32_t num_blocks;
         float glow_threshold;
         float activation_decay;
-    } push_consts = { (uint32_t)num_rays, 1, 0.3f, 0.5f };
+    } push_consts = { (uint32_t)num_rays, (uint32_t)md->num_blocks, 0.3f, 0.5f };
 
     uint32_t groups = (num_rays + 63) / 64;
     bool ok = qicf_vk_one_shot_compute(ctx, ctx->software_ray_pipeline.pipeline,
@@ -1197,9 +1190,7 @@ bool qicf_vk_dispatch_software_rays(struct qicf_vk_context *ctx,
     }
 
     qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_rays]);
-    qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_bvh]);
     qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_hits]);
-    qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_blocks]);
 
     return ok;
 }

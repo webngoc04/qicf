@@ -24,7 +24,6 @@ mod ffi {
 
 pub struct Grammar {
     inner: *mut std::ffi::c_void,
-    source: String,
 }
 
 unsafe impl Send for Grammar {}
@@ -34,14 +33,12 @@ impl Grammar {
     pub fn new() -> Self {
         Self {
             inner: unsafe { ffi::olm_grammar_init() },
-            source: String::new(),
         }
     }
 
     pub fn parse(&mut self, source: &str) -> Result<(), String> {
         let c = CString::new(source).map_err(|e| e.to_string())?;
         if unsafe { ffi::olm_grammar_parse_ebnf(self.inner, c.as_ptr()) } {
-            self.source = source.to_string();
             if unsafe { ffi::olm_grammar_compile(self.inner) } {
                 Ok(())
             } else {
