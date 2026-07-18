@@ -49,8 +49,7 @@ int main() {
     strcpy(block1.description, "Self-attention mechanism weights");
     block1.min_coord.x = -10; block1.min_coord.y = -10; block1.min_coord.z = -10;
     block1.max_coord.x = 10;  block1.max_coord.y = 10;  block1.max_coord.z = 10;
-    block1.tag_hash = 0xABCD1234;
-    block1.domain = QICF_DOMAIN_COGNITIVE;
+    block1.tag_hash = qicf_tag_with_domain(0xABCD1234, QICF_DOMAIN_COGNITIVE);
     uint64_t b1 = qicf_add_block(ctx, &block1);
     assert(b1 == 0);
 
@@ -60,8 +59,7 @@ int main() {
     strcpy(block2.description, "Feed-forward network weights");
     block2.min_coord.x = -5; block2.min_coord.y = -5; block2.min_coord.z = -5;
     block2.max_coord.x = 5;  block2.max_coord.y = 5;  block2.max_coord.z = 5;
-    block2.tag_hash = 0x5678EF01;
-    block2.domain = QICF_DOMAIN_LINGUISTIC;
+    block2.tag_hash = qicf_tag_with_domain(0x5678EF01, QICF_DOMAIN_LINGUISTIC);
     uint64_t b2 = qicf_add_block(ctx, &block2);
     assert(b2 == 1);
 
@@ -187,7 +185,7 @@ int main() {
     assert(strcmp(rblock.name, "attention") == 0);
     assert(strcmp(rblock.description, "Self-attention mechanism weights") == 0);
     assert(rblock.tag_hash == 0xABCD1234);
-    assert(rblock.domain == QICF_DOMAIN_COGNITIVE);
+    assert(qicf_domain_from_tag(rblock.tag_hash) == QICF_DOMAIN_COGNITIVE);
 
     // Verify nodes
     assert(qicf_find_node_by_tag(ctx2, 0xAABB0011) == 0);

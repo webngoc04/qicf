@@ -3,7 +3,7 @@
 This document analyzes a performance bug identified in the runtime CPU kernel selection dispatch logic.
 
 ## 1. The Dispatch Ordering Bug
-In [olm_cpu.c](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/core/olm_cpu.c#L125):
+In [olm_cpu.c](../../ollasm-core/src/core/olm_cpu.c#L125):
 ```c
 if (feat & OLM_CPU_FEAT_AVX2) {
     olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_avx2;

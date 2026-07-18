@@ -3,7 +3,7 @@
 This document analyzes the gap in logical cross-verification against Immutable Foundation Nodes in the Go plugin verifier.
 
 ## 1. The Verification Gap
-In [verifier.go](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/plugins/verifier.go#L211):
+In [verifier.go](../../ollasm-core/src/plugins/verifier.go#L211):
 * Verification against foundation nodes (axioms) is currently implemented using simple, brittle string matching (e.g. `strings.Contains`).
 * This cannot handle actual semantic contradictions, logical reasoning, or linguistic variations, leading to false positives/negatives.
 

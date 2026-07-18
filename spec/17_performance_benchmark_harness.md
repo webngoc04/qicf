@@ -51,7 +51,7 @@ GPU profiling requires measuring kernel execution times on the device command qu
 ### A. Vulkan Timestamp Profiling Steps
 1.  **Create Query Pool**: Allocate `VkQueryPool` with type `VK_QUERY_TYPE_TIMESTAMP`.
 2.  **Write Pre-Kernel Timestamp**: Issue `vkCmdWriteTimestamp` before dispatching compute shaders.
-3.  **Dispatch Shader**: Run the target kernel (e.g., [warp_matmul_q4_0.comp](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/kernels/glsl/warp_matmul_q4_0.comp)).
+3.  **Dispatch Shader**: Run the target kernel (e.g., [warp_matmul_q4_0.comp](../ollasm-core/src/kernels/glsl/warp_matmul_q4_0.comp)).
 4.  **Write Post-Kernel Timestamp**: Issue `vkCmdWriteTimestamp` immediately after dispatch.
 5.  **Retrieve Results**: Retrieve query values using `vkGetQueryPoolResults` after device queue completion.
 6.  **Convert to Nanoseconds**:

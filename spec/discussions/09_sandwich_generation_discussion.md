@@ -8,7 +8,7 @@ In the bidirectional "sandwich" synthesis design:
 * Two rays are cast from the Left Anchor Context and Right Anchor Context respectively.
 * The intersection or point of closest approach in the 3D model space determines which Knowledge Nodes "glow" (activate) to fill in the intermediate tokens.
 
-However, in the current implementation (inside [qicf-exec.c](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/core/qicf-exec.c#L381)):
+However, in the current implementation (inside [qicf-exec.c](../../ollasm-core/src/core/qicf-exec.c#L381)):
 ```c
 float dist_left = ray_node_intersection_distance(ctx,
     ctx->sandwich_left_anchor, 0, cast_dir_left_x, cast_dir_left_z, &ninfo);

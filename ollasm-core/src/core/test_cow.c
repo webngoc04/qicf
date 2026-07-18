@@ -43,7 +43,7 @@ static int test_snapshot_and_rollback(void) {
     memset(&block, 0, sizeof(block));
     strcpy(block.name, "test");
     strcpy(block.description, "coverage test");
-    block.domain = QICF_DOMAIN_COGNITIVE;
+    block.tag_hash = qicf_tag_with_domain(0, QICF_DOMAIN_COGNITIVE);
     uint64_t bid = qicf_add_block(ctx, &block);
 
     float orig_data[4] = {1.0f, 2.0f, 3.0f, 4.0f};
@@ -90,7 +90,7 @@ static int test_commit(void) {
     struct qicf_block_info block;
     memset(&block, 0, sizeof(block));
     strcpy(block.name, "test");
-    block.domain = QICF_DOMAIN_COGNITIVE;
+    block.tag_hash = qicf_tag_with_domain(0, QICF_DOMAIN_COGNITIVE);
     uint64_t bid = qicf_add_block(ctx, &block);
 
     float data[4] = {1.0f, 2.0f, 3.0f, 4.0f};
@@ -137,7 +137,7 @@ static int test_auto_snapshot_on_write(void) {
     struct qicf_block_info block;
     memset(&block, 0, sizeof(block));
     strcpy(block.name, "test");
-    block.domain = QICF_DOMAIN_COGNITIVE;
+    block.tag_hash = qicf_tag_with_domain(0, QICF_DOMAIN_COGNITIVE);
     uint64_t bid = qicf_add_block(ctx, &block);
 
     float data[2] = {100.0f, 200.0f};
@@ -178,7 +178,7 @@ static int test_verify_corruption(void) {
     struct qicf_block_info block;
     memset(&block, 0, sizeof(block));
     strcpy(block.name, "test");
-    block.domain = QICF_DOMAIN_COGNITIVE;
+    block.tag_hash = qicf_tag_with_domain(0, QICF_DOMAIN_COGNITIVE);
     uint64_t bid = qicf_add_block(ctx, &block);
 
     float data[3] = {1.0f, 2.0f, 3.0f};
@@ -216,7 +216,7 @@ static int test_file_roundtrip_checksum(void) {
     struct qicf_block_info block;
     memset(&block, 0, sizeof(block));
     strcpy(block.name, "weights");
-    block.domain = QICF_DOMAIN_LINGUISTIC;
+    block.tag_hash = qicf_tag_with_domain(0, QICF_DOMAIN_LINGUISTIC);
     uint64_t bid = qicf_add_block(ctx, &block);
 
     float data[6] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};

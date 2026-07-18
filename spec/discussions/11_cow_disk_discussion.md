@@ -3,7 +3,7 @@
 This document analyzes the gap in the Copy-on-Write (CoW) system between in-memory backups and on-disk block placement.
 
 ## 1. The CoW Implementation Gap
-In [qicf-cow.c](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/core/qicf-cow.c):
+In [qicf-cow.c](../../ollasm-core/src/core/qicf-cow.c):
 * The CoW rollback/commit protocol is currently implemented entirely **in-memory** by backing up `entry->data` pointers.
 * The spec (`spec/04_cow_training.md`) calls for BTRFS-inspired **on-disk** CoW, where updated weights are written to new offsets on disk, and B-Tree index pointers are atomically swapped.
 

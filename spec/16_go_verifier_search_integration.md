@@ -68,7 +68,7 @@ graph TD
 
 1.  **HTML/Markdown Stripper**: Removes scripts, styles, tag markers, and excess whitespace to keep text under context limits.
 2.  **Keyword Matching Filter**: Filters snippets that do not contain synonyms of the query concepts to prevent noise.
-3.  **Consensus Aggregator**: Extracts sentences containing matching claims and passes them to [verifier.go](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/plugins/verifier.go#L153)'s consensus checking module.
+3.  **Consensus Aggregator**: Extracts sentences containing matching claims and passes them to [verifier.go](../ollasm-core/src/plugins/verifier.go#L153)'s consensus checking module.
 
 ---
 

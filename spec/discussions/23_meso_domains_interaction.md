@@ -16,10 +16,10 @@ To support three distinct domains at the Meso level (Knowledge Blocks) without i
 The Vulkan backend routes activations using a single unified BVH. We have confirmed the architectural design:
 
 * **Shared Spatial Coexistence (Selected)**: The three domains (Linguistic, Cognitive, and Emotional) coexist within the same 3D coordinate space $(x, y, z)$ and are structured under a single unified Vulkan BVH. 
-* **Quantum Superposition & Collapse Routing (Vector Giao Tiếp)**: Rather than executing sequential ray dispatches (e.g., routing cognitive facts, then linguistic syntax, then emotional tones step-by-step), routing is treated as a quantum superposition and collapse process:
+* **Quantum Superposition & Collapse Routing (Communication Vector)**: Rather than executing sequential ray dispatches (e.g., routing cognitive facts, then linguistic syntax, then emotional tones step-by-step), routing is treated as a quantum superposition and collapse process:
   * The weights across all three domains exist in a superposition of potential activation states within the same coordinate grid.
-  * Ray dispatches act as measurement operators. The overlapping vectors (communication vectors or "vector giao tiếp") cast from the context origins interact in the grid.
-  * The intersection and closest points of approach of these rays trigger a "collapse" (sụp đổ) of the superposition state, selecting the active nodes that "glow" concurrently.
+  * Ray dispatches act as measurement operators. The overlapping vectors (communication vectors) cast from the context origins interact in the grid.
+  * The intersection and closest points of approach of these rays trigger a "collapse" of the superposition state, selecting the active nodes that "glow" concurrently.
   * This single-dispatch design allows the GPU to resolve syntax, facts, and tone in parallel, avoiding execution overhead.
 
 ---
@@ -27,9 +27,9 @@ The Vulkan backend routes activations using a single unified BVH. We have confir
 ## 3. Interaction Mechanics & Pipelined GPU Execution
 We have confirmed the execution model for integrating the three domains during token synthesis:
 
-* **Pipelined Rolling Execution (Cuốn Chiếu Pipeline - Selected)**: Instead of using a static blending formula or a blocking sequential loop, the engine leverages the GPU's massive multi-threading capabilities to run a rolling, pipelined execution model:
-  * **Cognitive-Driven Initiation**: The pipeline is initiated by the Cognitive (tri thức) block activation, which resolves the core factual/logical concepts first.
-  * **Rolling Pipeline (Cuốn Chiếu)**: As soon as the Cognitive block outputs its intermediate representations, the subsequent domains (Linguistic/Textual and Emotional/Synthesis) begin processing these outputs in an overlapping, pipelined fashion. 
+* **Pipelined Rolling Execution (Rolling Pipeline - Selected)**: Instead of using a static blending formula or a blocking sequential loop, the engine leverages the GPU's massive multi-threading capabilities to run a rolling, pipelined execution model:
+  * **Cognitive-Driven Initiation**: The pipeline is initiated by the Cognitive block activation, which resolves the core factual/logical concepts first.
+  * **Rolling Pipeline**: As soon as the Cognitive block outputs its intermediate representations, the subsequent domains (Linguistic/Textual and Emotional/Synthesis) begin processing these outputs in an overlapping, pipelined fashion. 
   * The Linguistic domain applies structural syntactic constraints, and the Emotional domain injects stylistic/tonal biases in parallel thread blocks, consuming data as soon as it is pushed from the prior stage.
   * This avoids synchronization barriers on the GPU, maximizing compute throughput and register reuse.
 

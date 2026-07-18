@@ -7,7 +7,7 @@ This document describes the current architecture of the Vulkan-accelerated ray-t
 GPU/Vulkan buffers are bound directly to `qicf_context` (the model in memory), enabling multiple models concurrently without memory conflicts.
 
 ### A. `qicf_context` Backend Data Pointer
-In [qicf-format.h](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/core/qicf-format.h#L102):
+In [qicf-format.h](../../ollasm-core/src/core/qicf-format.h#L102):
 ```c
 struct qicf_context {
     // ... existing fields ...
@@ -17,7 +17,7 @@ struct qicf_context {
 ```
 
 ### B. Vulkan Backend Data Struct (`qicf_vk_model_data`)
-Defined in [qicf-vk.h](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/core/qicf-vk.h#L28):
+Defined in [qicf-vk.h](../../ollasm-core/src/core/qicf-vk.h#L28):
 ```c
 struct qicf_vk_model_data {
     struct qicf_vk_buffer bvh_buffer;      // Persistent BVH nodes (device-local, built once)

@@ -305,7 +305,8 @@ fn cmd_inspect(model: &std::path::Path, verbose: bool) {
             let b = ctx.get_block(i);
             let name = ollasm_orchestrator::block_name(&b);
             let desc = ollasm_orchestrator::block_desc(&b);
-            let domain = ollasm_orchestrator::domain_name(b.domain);
+            let domain = ollasm_orchestrator::domain_name(
+                ollasm_orchestrator::domain_from_tag(b.tag_hash));
             print!("  [{}] name='{}' domain={}", i, name, domain);
             if verbose {
                 print!(" desc='{}'", desc);

@@ -67,8 +67,7 @@ struct qicf_block_info qicf_conv_create_block(
     struct qicf_conv_context *ctx,
     const char *name,
     const char *description,
-    const struct qicf_conv_3d_mapping *mapping,
-    uint32_t domain);
+    const struct qicf_conv_3d_mapping *mapping);
 
 uint64_t qicf_conv_create_node(
     struct qicf_conv_context *ctx,

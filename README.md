@@ -55,6 +55,7 @@ Knowledge Blocks in QICF are tagged with one of three primary functional domains
 - **[Part 20: GBNF Grammar & Constrained Generation](spec/20_grammar_system.md)**
 - **[Part 21: Chat Template System](spec/21_chat_templates.md)**
 - **[Part 22: Batch Processing & Sequence Management](spec/22_batch_processing.md)**
+- **[Part 24: GGUF-to-QICF Conversion & Live-Training Pipeline](spec/24_gguf_qicf_conversion_training.md)**
 
 ### Design & Gap Discussions
 - **[Part 8: Vulkan RT Architecture & Gaps](spec/discussions/08_vulkan_activation_discussion.md)**
