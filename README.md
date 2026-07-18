@@ -47,6 +47,9 @@ To make implementation easy for modular development, the specs are split into se
 - **[Part 7: Design Decisions & Implementation Guidelines](spec/07_design_decisions.md)**
 - **[Part 13: CPU Assembly Kernels & Optimizations](spec/13_cpu_assembly_kernels.md)**
 - **[Part 14: GPU GLSL Compute Shaders & Pipelines](spec/14_gpu_glsl_kernels.md)**
+- **[Part 15: Autoregressive Token Generation & SSE Streaming](spec/15_autoregressive_generation_streaming.md)**
+- **[Part 16: Go Verifier External Search API Integration](spec/16_go_verifier_search_integration.md)**
+- **[Part 17: Performance Benchmark & Diagnostic Harness](spec/17_performance_benchmark_harness.md)**
 
 ### Design & Gap Discussions
 - **[Part 8: Vulkan Ray-Traced Activation Architecture & Gaps](spec/discussions/08_vulkan_activation_discussion.md)**
