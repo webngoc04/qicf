@@ -58,5 +58,23 @@ To make implementation easy for modular development, the specs are split into se
 - **[Part 11: Copy-on-Write (CoW) Disk Persistence Gaps](spec/discussions/11_cow_disk_discussion.md)**
 - **[Part 12: CPU Assembly Kernel Dispatch Ordering Bugs](spec/discussions/12_cpu_dispatch_discussion.md)**
 
+## Implementation Status
+
+### Part 15: Autoregressive Generation & SSE Streaming ✅
+- Autoregressive generation loop with prompt tokenization, context setup, and iterative forward pass
+- Logit sampling: Temperature scaling, Top-K, Top-P (nucleus) sampling
+- SSE streaming endpoint at `POST /v1/chat/completions/stream`
+
+### Part 16: Go Verifier Search API Integration ✅
+- Unified `SearchProvider` interface with Tavily, Brave, and Google CSE implementations
+- Text parsing & distillation pipeline (HTML stripping, keyword filtering, consensus aggregation)
+- Environment variable configuration (`OLLASM_SEARCH_PROVIDER`, `TAVILY_API_KEY`, etc.)
+
+### Part 17: Performance Benchmark Harness ✅
+- CPU benchmark with hardware cycle counters (rdtsc/cntvct_el0/csrr cycle)
+- GPU benchmark scaffolding for Vulkan timestamp queries
+- Memory bandwidth diagnostic with sequential read throughput
+- `ollasm benchmark --cpu/--gpu/--memory` CLI commands
+
 ## License
 This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. Refer to the LICENSE file for full details.

@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use ollasm_orchestrator::{QicfContext, QicfExecContext, QicfConverter, QicfCowTrainingContext};
+use ollasm_orchestrator::BenchmarkResult;
 
 #[derive(Parser)]
 #[command(name = "ollasm", about = "OLLASM: Ontological Language Learning and Semantic Modeling")]
@@ -65,6 +66,15 @@ enum Commands {
         #[arg(short, long, default_value = "8")]
         middle: u32,
     },
+    /// Performance benchmark & diagnostic harness
+    Benchmark {
+        #[arg(long)]
+        cpu: bool,
+        #[arg(long)]
+        gpu: bool,
+        #[arg(long)]
+        memory: bool,
+    },
 }
 
 fn main() {
@@ -82,6 +92,33 @@ fn main() {
             cmd_serve(model.as_deref(), &host, port),
         Commands::Sandwich { model, left, right, middle } =>
             cmd_sandwich(&model, &left, &right, middle),
+        Commands::Benchmark { cpu, gpu, memory } =>
+            cmd_benchmark(cpu, gpu, memory),
+    }
+}
+
+fn cmd_benchmark(cpu: bool, gpu: bool, memory: bool) {
+    let mut all = Vec::new();
+
+    if cpu || (!gpu && !memory) {
+        println!("Running CPU benchmarks...");
+        all.extend(ollasm_orchestrator::cpu_benchmark());
+    }
+    if gpu || (!cpu && !memory) {
+        println!("Running GPU benchmarks...");
+        all.extend(ollasm_orchestrator::gpu_benchmark());
+    }
+    if memory || (!cpu && !gpu) {
+        println!("Running memory bandwidth benchmarks...");
+        all.extend(ollasm_orchestrator::memory_benchmark());
+    }
+
+    println!();
+    println!("{:<30} {:<12} {:>10} {:>14} {:>12}", "Kernel", "Arch", "GFLOPS", "BW (GB/s)", "Time (us)");
+    println!("{}", "-".repeat(80));
+    for r in &all {
+        println!("{:<30} {:<12} {:>10.2} {:>14.2} {:>12.0}",
+                 r.kernel, r.arch, r.gflops, r.bandwidth_gbs, r.time_us);
     }
 }
 

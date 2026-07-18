@@ -1,10 +1,11 @@
 use axum::{
     extract::State,
     http::StatusCode,
-    response::Json,
+    response::{Json, Sse},
     routing::{get, post},
     Router,
 };
+use futures_util::stream::Stream;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -25,6 +26,8 @@ struct ChatRequest {
     stream: Option<bool>,
     max_tokens: Option<u32>,
     temperature: Option<f32>,
+    top_k: Option<u32>,
+    top_p: Option<f32>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -86,38 +89,17 @@ fn create_prompt(messages: &[ChatMessage]) -> String {
         .join("\n")
 }
 
-fn run_inference(model_path: &str, prompt: &str, max_tokens: u32) -> Result<String, String> {
-    let qicf = crate::QicfContext::load(model_path)
-        .map_err(|e| format!("load qicf: {e}"))?;
-    let exec = crate::QicfExecContext::new(model_path)
-        .map_err(|e| format!("exec init: {e}"))?;
-
-    for bid in 0..qicf.block_count() {
-        exec.activate_shard(bid);
-    }
-
-    let tokens: Vec<i32> = prompt.bytes().map(|b| b as i32).collect();
-    let token_count = tokens.len().min(2048);
-    exec.decode_prompt(&tokens[..token_count]);
-    exec.run();
-    let shards = exec.active_shard_count();
-
-    let mut output = String::new();
-    let ncnt = qicf.total_nodes();
-    for i in 0..ncnt.min(3) {
-        if let Some(data) = exec.get_node_data(i) {
-            let info = qicf.get_node(i);
-            output.push_str(&format!("\nNode[{}] {}B csum=0x{:x} data=[", i, data.len(), info.checksum));
-            for &b in data.iter().take(8) {
-                output.push_str(&format!("{:02x} ", b));
-            }
-            output.push_str("]");
-        }
-    }
+fn run_inference(model_path: &str, prompt: &str, max_tokens: u32,
+                 temperature: f32, top_k: u32, top_p: f32) -> Result<String, String> {
+    let params = crate::SamplingParams { temperature, top_k, top_p };
+    let mut gen = crate::AutoregressiveGenerator::new(model_path, params)?;
+    let tokens = gen.generate(prompt, max_tokens)?;
+    let output: String = tokens.iter().map(|&t| std::char::from_u32(t as u32).unwrap_or('?')).collect();
     if output.is_empty() {
-        output = format!("\nProcessed {} tokens across {shards} shards", token_count);
+        Ok("[no tokens generated]".into())
+    } else {
+        Ok(output)
     }
-    Ok(output)
 }
 
 async fn health(State(st): State<AppState>) -> Json<HealthResponse> {
@@ -150,18 +132,25 @@ async fn list_models(State(st): State<AppState>) -> Json<ListModelsResponse> {
 async fn chat_completion(
     State(st): State<AppState>,
     Json(req): Json<ChatRequest>,
-) -> Json<ChatResponse> {
+) -> Result<Json<ChatResponse>, StatusCode> {
+    if req.stream.unwrap_or(false) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let prompt = create_prompt(&req.messages);
     let token_count = prompt.len() as u32;
     let max_tokens = req.max_tokens.unwrap_or(256);
+    let temperature = req.temperature.unwrap_or(0.8);
+    let top_k = req.top_k.unwrap_or(40);
+    let top_p = req.top_p.unwrap_or(0.9);
 
     let reply = match &st.config.model_path {
-        Some(path) => run_inference(path, &prompt, max_tokens)
+        Some(path) => run_inference(path, &prompt, max_tokens, temperature, top_k, top_p)
             .unwrap_or_else(|e| format!("[ollasm error: {e}]")),
         None => "[ollasm] No model loaded. Start server with --model <path>".into(),
     };
 
-    Json(ChatResponse {
+    let completion_tokens = reply.len() as u32;
+    Ok(Json(ChatResponse {
         id: format!("chatcmpl-{:x}", rand_id()),
         object: "chat.completion".into(),
         created: std::time::SystemTime::now()
@@ -176,10 +165,77 @@ async fn chat_completion(
         }],
         usage: Usage {
             prompt_tokens: token_count,
-            completion_tokens: 1,
-            total_tokens: token_count + 1,
+            completion_tokens,
+            total_tokens: token_count + completion_tokens,
         },
-    })
+    }))
+}
+
+async fn chat_completion_stream(
+    State(st): State<AppState>,
+    Json(req): Json<ChatRequest>,
+) -> Sse<impl Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>> {
+    use axum::response::sse::Event;
+    use tokio::sync::mpsc;
+
+    let (tx, rx) = mpsc::channel::<Result<Event, std::convert::Infallible>>(100);
+
+    let model_path = st.config.model_path.clone();
+    let prompt = create_prompt(&req.messages);
+    let max_tokens = req.max_tokens.unwrap_or(256);
+    let temperature = req.temperature.unwrap_or(0.8);
+    let top_k = req.top_k.unwrap_or(40);
+    let top_p = req.top_p.unwrap_or(0.9);
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let model = req.model.unwrap_or_else(|| "ollasm-default".into());
+
+    tokio::spawn(async move {
+        let params = crate::SamplingParams { temperature, top_k, top_p };
+        let mut gen = match crate::AutoregressiveGenerator::new(
+            &model_path.unwrap_or_default(), params) {
+            Ok(g) => g,
+            Err(e) => {
+                let chunk = serde_json::json!({
+                    "id": format!("chatcmpl-{:x}", rand_id()),
+                    "object": "chat.completion.chunk",
+                    "created": created,
+                    "model": model,
+                    "choices": [{"index": 0, "delta": {"content": format!("[ollasm error: {e}]")}, "finish_reason": "stop"}]
+                });
+                let _ = tx.send(Ok(Event::default().data(chunk.to_string()))).await;
+                let _ = tx.send(Ok(Event::default().data("[DONE]"))).await;
+                return;
+            }
+        };
+
+        let _ = gen.generate_streaming(&prompt, max_tokens, |token| {
+            let c = std::char::from_u32(token as u32).unwrap_or('?');
+            let chunk = serde_json::json!({
+                "id": format!("chatcmpl-{:x}", rand_id()),
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": &model,
+                "choices": [{"index": 0, "delta": {"content": c.to_string()}, "finish_reason": null}]
+            });
+            let ok = tx.blocking_send(Ok(Event::default().data(chunk.to_string()))).is_ok();
+            ok
+        });
+
+        let done = serde_json::json!({
+            "id": format!("chatcmpl-{:x}", rand_id()),
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
+        });
+        let _ = tx.send(Ok(Event::default().data(done.to_string()))).await;
+        let _ = tx.send(Ok(Event::default().data("[DONE]"))).await;
+    });
+
+    Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
 }
 
 fn rand_id() -> u64 {
@@ -196,6 +252,7 @@ pub async fn start_server(config: ServerConfig) {
         .route("/health", get(health))
         .route("/v1/models", get(list_models))
         .route("/v1/chat/completions", post(chat_completion))
+        .route("/v1/chat/completions/stream", post(chat_completion_stream))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state);
 

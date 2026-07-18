@@ -8,6 +8,7 @@ fn main() {
         "ollasm-quants.c", "ollasm-format.c", "ollasm-tensor.c",
         "olm_cpu.c", "qicf-format.c", "qicf-exec.c",
         "qicf-converter.c", "qicf-vk.c", "qicf-cow.c",
+        "ollasm-bench.c",
     ];
 
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();

@@ -11,6 +11,9 @@ To make it easier for AI developers to process and build the project step-by-ste
 7. **[Part 7: Design Decisions & Implementation Guidelines](spec/07_design_decisions.md)**: Confirmed design decisions for Vulkan fallback, 2D-to-3D projection, Go plugin consensus, bidirectional synthesis, and VRAM management.
 8. **[Part 13: CPU Assembly Kernels & Optimizations](spec/13_cpu_assembly_kernels.md)**: Hardware-specific assembly implementations for x86_64, ARM64, and RISC-V, along with dynamic dispatching.
 9. **[Part 14: GPU GLSL Compute Shaders & Pipelines](spec/14_gpu_glsl_kernels.md)**: Vulkan SPIR-V compute shader implementation, dynamic dequantization, warp-level matmul, and software BVH fallback.
+10. **[Part 15: Autoregressive Generation & SSE Streaming](spec/15_autoregressive_generation_streaming.md)**: Autoregressive token generation loop, temperature/Top-K/Top-P sampling, and SSE streaming API.
+11. **[Part 16: Go Verifier Search Integration](spec/16_go_verifier_search_integration.md)**: External search API integration for Tavily, Brave, and Google CSE with text parsing pipeline.
+12. **[Part 17: Performance Benchmark Harness](spec/17_performance_benchmark_harness.md)**: CPU/GPU/memory benchmark harness with cycle counters and Vulkan timestamp queries.
 10. **[Part 15: Autoregressive Token Generation & SSE Streaming](spec/15_autoregressive_generation_streaming.md)**: Generation loop, logit sampling (greedy/top-k/top-p/temp), and Server-Sent Events (SSE) chat completion API.
 11. **[Part 16: Go Verifier External Search API Integration](spec/16_go_verifier_search_integration.md)**: Search API clients (Tavily, Brave, Google CSE) and text parsing pipelines for consensus verification.
 12. **[Part 17: Performance Benchmark & Diagnostic Harness](spec/17_performance_benchmark_harness.md)**: Benchmarking CPU ASM (cycles count via rdtsc/cycle) and GPU GLSL kernels (Vulkan timestamps query pools).

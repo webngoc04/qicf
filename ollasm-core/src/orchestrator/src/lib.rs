@@ -134,6 +134,16 @@ mod ffi {
         pub fn qicf_exec_vram_cosine_similarity(ctx: *const c_void, node_id: u64, x: i32, y: i32, z: i32) -> c_float;
         pub fn qicf_exec_vram_pruned_bytes(ctx: *const c_void) -> u64;
         pub fn qicf_exec_vram_sleep_count(ctx: *const c_void) -> u64;
+
+        pub fn ollasm_bench_cpu() -> ffi::BenchResult;
+        pub fn ollasm_bench_memory() -> ffi::BenchResult;
+    }
+
+    #[repr(C)]
+    pub struct BenchResult {
+        pub gflops: f64,
+        pub bandwidth_gbs: f64,
+        pub time_us: f64,
     }
 }
 
@@ -492,6 +502,220 @@ pub use server::{start_server, ServerConfig};
 
 pub mod grpc;
 pub use grpc::start_grpc_server;
+
+// ---------------------------------------------------------------------------
+// Part 15: Sampling & Autoregressive Generation
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+pub struct SamplingParams {
+    pub temperature: f32,
+    pub top_k: u32,
+    pub top_p: f32,
+}
+
+impl Default for SamplingParams {
+    fn default() -> Self {
+        Self { temperature: 0.8, top_k: 40, top_p: 0.9 }
+    }
+}
+
+fn softmax(logits: &[f32]) -> Vec<f32> {
+    let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+    let exps: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
+    let sum: f32 = exps.iter().sum();
+    if sum > 0.0 { exps.iter().map(|e| e / sum).collect() } else { vec![0.0; logits.len()] }
+}
+
+pub fn sample_token(logits: &[f32], params: &SamplingParams, rng: &mut impl FnMut() -> f32) -> usize {
+    let mut probs = logits.to_vec();
+
+    // Temperature scaling
+    if params.temperature > 0.0 {
+        for p in probs.iter_mut() {
+            *p /= params.temperature;
+        }
+    }
+    let mut probs = softmax(&probs);
+
+    // Top-K: keep top K probabilities, zero out rest
+    if params.top_k > 0 && (params.top_k as usize) < probs.len() {
+        let mut indices: Vec<usize> = (0..probs.len()).collect();
+        indices.sort_unstable_by(|&a, &b| probs[b].partial_cmp(&probs[a]).unwrap_or(std::cmp::Ordering::Equal));
+        for &idx in indices.iter().skip(params.top_k as usize) {
+            probs[idx] = 0.0;
+        }
+        let sum: f32 = probs.iter().sum();
+        if sum > 0.0 {
+            for p in probs.iter_mut() { *p /= sum; }
+        }
+    }
+
+    // Top-P (nucleus): keep smallest set of tokens whose cumulative prob exceeds P
+    if params.top_p > 0.0 && params.top_p < 1.0 {
+        let mut pairs: Vec<(usize, f32)> = probs.iter().copied().enumerate().collect();
+        pairs.sort_unstable_by(|&(_, a), &(_, b)| b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal));
+        let mut cum = 0.0;
+        let mut mask = vec![false; probs.len()];
+        for &(idx, p) in &pairs {
+            cum += p;
+            mask[idx] = true;
+            if cum >= params.top_p { break; }
+        }
+        for (i, p) in probs.iter_mut().enumerate() {
+            if !mask[i] { *p = 0.0; }
+        }
+        let sum: f32 = probs.iter().sum();
+        if sum > 0.0 {
+            for p in probs.iter_mut() { *p /= sum; }
+        }
+    }
+
+    // Sample from filtered distribution
+    let r = rng();
+    let mut cumulative = 0.0;
+    for (i, p) in probs.iter().enumerate() {
+        cumulative += p;
+        if r <= cumulative { return i; }
+    }
+    probs.len() - 1
+}
+
+pub struct AutoregressiveGenerator {
+    exec: QicfExecContext,
+    qicf: QicfContext,
+    params: SamplingParams,
+    rng_seed: u64,
+}
+
+impl AutoregressiveGenerator {
+    pub fn new(model_path: &str, params: SamplingParams) -> Result<Self, String> {
+        let qicf = QicfContext::load(model_path)?;
+        let exec = QicfExecContext::new(model_path)?;
+        for bid in 0..qicf.block_count() {
+            exec.activate_shard(bid);
+        }
+        Ok(Self { exec, qicf, params, rng_seed: 42 })
+    }
+
+    pub fn generate(&mut self, prompt: &str, max_tokens: u32) -> Result<Vec<i32>, String> {
+        let tokens: Vec<i32> = prompt.bytes().map(|b| b as i32).collect();
+        let token_count = tokens.len().min(QICF_EXEC_MAX_TOKENS);
+        let tokens = &tokens[..token_count];
+        self.exec.decode_prompt(tokens);
+
+        let mut output = Vec::new();
+        let eos_token: i32 = 0;
+
+        for _ in 0..max_tokens {
+            self.exec.run();
+
+            // Get logits from node 0
+            let node_data = self.exec.get_node_data(0).unwrap_or(&[]);
+            if node_data.is_empty() { break; }
+
+            let logits: Vec<f32> = node_data.chunks(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
+
+            if logits.is_empty() { break; }
+
+            let mut rng_count = 0u64;
+            let mut rng = || -> f32 {
+                rng_count += 1;
+                let seed = self.rng_seed.wrapping_add(rng_count);
+                let x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (x >> 33) as f32 / (1u64 << 31) as f32
+            };
+
+            let idx = sample_token(&logits, &self.params, &mut rng);
+            let token = idx as i32;
+
+            if token == eos_token { break; }
+            output.push(token);
+
+            let token_arr = [token];
+            self.exec.decode_prompt(&token_arr);
+        }
+
+        Ok(output)
+    }
+
+    pub fn generate_streaming(
+        &mut self,
+        prompt: &str,
+        max_tokens: u32,
+        mut on_token: impl FnMut(i32) -> bool,
+    ) -> Result<(), String> {
+        let tokens: Vec<i32> = prompt.bytes().map(|b| b as i32).collect();
+        let token_count = tokens.len().min(QICF_EXEC_MAX_TOKENS);
+        self.exec.decode_prompt(&tokens[..token_count]);
+
+        let eos_token: i32 = 0;
+
+        for _ in 0..max_tokens {
+            self.exec.run();
+            let node_data = self.exec.get_node_data(0).unwrap_or(&[]);
+            if node_data.is_empty() { break; }
+
+            let logits: Vec<f32> = node_data.chunks(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
+
+            if logits.is_empty() { break; }
+
+            let mut rng_count = 0u64;
+            let mut rng = || -> f32 {
+                rng_count += 1;
+                let seed = self.rng_seed.wrapping_add(rng_count);
+                let x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (x >> 33) as f32 / (1u64 << 31) as f32
+            };
+
+            let idx = sample_token(&logits, &self.params, &mut rng);
+            let token = idx as i32;
+
+            if token == eos_token || !on_token(token) { break; }
+
+            let token_arr = [token];
+            self.exec.decode_prompt(&token_arr);
+        }
+
+        Ok(())
+    }
+}
+
+const QICF_EXEC_MAX_TOKENS: usize = 2048;
+
+// ---------------------------------------------------------------------------
+// Part 17: Benchmark Harness FFI
+// ---------------------------------------------------------------------------
+
+pub mod benchmark;
+
+pub use benchmark::{cpu_benchmark, gpu_benchmark, memory_benchmark, BenchmarkResult};
+
+fn c_bench_cpu() -> BenchmarkResult {
+    let r = unsafe { ffi::ollasm_bench_cpu() };
+    BenchmarkResult {
+        kernel: "sgemm_naive_c".into(),
+        arch: std::env::consts::ARCH.into(),
+        gflops: r.gflops,
+        bandwidth_gbs: r.bandwidth_gbs,
+        time_us: r.time_us,
+    }
+}
+
+fn c_bench_memory() -> BenchmarkResult {
+    let r = unsafe { ffi::ollasm_bench_memory() };
+    BenchmarkResult {
+        kernel: "mem_read_seq_c".into(),
+        arch: std::env::consts::ARCH.into(),
+        gflops: r.gflops,
+        bandwidth_gbs: r.bandwidth_gbs,
+        time_us: r.time_us,
+    }
+}
 
 pub struct Quantizer;
 
