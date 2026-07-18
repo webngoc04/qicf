@@ -54,12 +54,30 @@ pub struct Vocab {
 
 unsafe impl Send for Vocab {}
 unsafe impl Sync for Vocab {}
-
 impl Vocab {
     pub fn new() -> Self {
-        Self {
-            inner: unsafe { ffi::olm_vocab_init() },
+        let inner = unsafe { ffi::olm_vocab_init() };
+        let vocab = Self { inner };
+        
+        // Populate standard byte fallback tokens <0x00> to <0xFF>
+        for b in 0..=255 {
+            let token_str = format!("<0x{:02X}>", b);
+            vocab.add_token(&token_str, 0.0);
         }
+        
+        // Also populate standard ASCII characters directly so they can be matched
+        for c in 32..=126 {
+            if let Some(ch) = std::char::from_u32(c) {
+                let token_str = ch.to_string();
+                vocab.add_token(&token_str, 0.0);
+            }
+        }
+        
+        // Set special tokens
+        vocab.set_special(0, 1); // bos
+        vocab.set_special(2, 2); // eos
+        
+        vocab
     }
 
     pub fn add_token(&self, text: &str, score: f32) -> i32 {
