@@ -67,8 +67,8 @@ int main() {
     assert(qicf_find_block_by_name(ctx, "attention") == 0);
     assert(qicf_find_block_by_name(ctx, "ffn") == 1);
     assert(qicf_find_block_by_name(ctx, "nonexistent") == -1);
-    assert(qicf_find_block_by_tag(ctx, 0xABCD1234) == 0);
-    assert(qicf_find_block_by_tag(ctx, 0x5678EF01) == 1);
+    assert(qicf_find_block_by_tag(ctx, qicf_tag_with_domain(0xABCD1234, QICF_DOMAIN_COGNITIVE)) == 0);
+    assert(qicf_find_block_by_tag(ctx, qicf_tag_with_domain(0x5678EF01, QICF_DOMAIN_LINGUISTIC)) == 1);
 
     struct qicf_block_info retrieved = qicf_get_block(ctx, 0);
     assert(strcmp(retrieved.name, "attention") == 0);
@@ -184,7 +184,7 @@ int main() {
     struct qicf_block_info rblock = qicf_get_block(ctx2, 0);
     assert(strcmp(rblock.name, "attention") == 0);
     assert(strcmp(rblock.description, "Self-attention mechanism weights") == 0);
-    assert(rblock.tag_hash == 0xABCD1234);
+    assert(rblock.tag_hash == qicf_tag_with_domain(0xABCD1234, QICF_DOMAIN_COGNITIVE));
     assert(qicf_domain_from_tag(rblock.tag_hash) == QICF_DOMAIN_COGNITIVE);
 
     // Verify nodes
