@@ -32,8 +32,8 @@ Rather than executing every layer sequentially, QICF routes activations using ra
 - **Bounding Volume Hierarchies (BVH)**: The 3D boundaries of the medium-level Knowledge Blocks are organized into Vulkan Bounding Volume Hierarchies (BVH) as Axis-Aligned Bounding Boxes (AABB).
 - **Activation Rays**: Input queries and root tokens are mapped as rays cast directly into the Vulkan BVH structure.
 - **Intersection Detection (Ray Queries)**: The GPU utilizes Vulkan ray-query extensions (such as `VK_KHR_ray_query`) to perform hardware-accelerated ray-box intersection tests.
-- **Context-Level Model Association (GPU Buffers)**: To support multiple models concurrently without memory conflicts or uninitialized memory reads, GPU/Vulkan buffers are bound directly to the persistent `model_ctx->backend_data` (`struct qicf_vk_model_data`) rather than being allocated and destroyed locally inside build steps.
-- **Hardware-Accelerated Glow**: When an activation ray intersects a cluster's bounding volume, the corresponding nodes are activated ("glow") and scheduled for immediate register-level compute. The block count `num_blocks` in push constants is set dynamically to ensure all loaded knowledge blocks can be queried.
+- **Context-Level Model Association (GPU Buffers)**: To support multiple models concurrently without memory conflicts or uninitialized memory reads, GPU/Vulkan buffers are bound directly to the persistent `model_ctx->backend_data` (`struct qicf_vk_model_data`), allocated once during BVH build and reused across all subsequent ray dispatches.
+- **Hardware-Accelerated Glow**: When an activation ray intersects a cluster's bounding volume, the corresponding nodes are activated ("glow") and scheduled for immediate register-level compute. The block count `num_blocks` in push constants is set from `model_data->num_blocks` to ensure all loaded knowledge blocks can be queried.
 - *Code implementation*: [qicf-vk.c](file:///home/furina/.openclaw/workspace/ollasm-core/ollasm-core/src/core/qicf-vk.c#L704) (via `qicf_vk_build_bvh` and `qicf_vk_dispatch_rays`).
 
 ## 4. Active VRAM Management & Vector-Based Pruning
