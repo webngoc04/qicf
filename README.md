@@ -17,9 +17,9 @@ To achieve maximum performance, portability, and ultimate control over the execu
 
 ## Three-Domain Knowledge Architecture
 Knowledge Blocks in QICF are tagged with one of three primary functional domains:
-- **Linguistic/Textual Domain (chữ)**: Raw lexical tokens, syntactic mappings, formatting rules, and vocabulary metadata.
-- **Cognitive/Knowledge Domain (tri thức)**: Factual knowledge, logical structures, and semantic relations. Micro-level weights are organized into spatial clusters based on conceptual proximity.
-- **Emotional/Synthesis Domain (cảm xúc)**: Emotional tones, stylistic execution, processing biases, and creative/adaptive synthesis pathways.
+- **Linguistic/Textual Domain**: Raw lexical tokens, syntactic mappings, formatting rules, and vocabulary metadata.
+- **Cognitive/Knowledge Domain**: Factual knowledge, logical structures, and semantic relations. Micro-level weights are organized into spatial clusters based on conceptual proximity.
+- **Emotional/Synthesis Domain**: Emotional tones, stylistic execution, processing biases, and creative/adaptive synthesis pathways.
 
 ## Project Structure
 ```text

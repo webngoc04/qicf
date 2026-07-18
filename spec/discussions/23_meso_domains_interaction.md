@@ -12,33 +12,34 @@ To support three distinct domains at the Meso level (Knowledge Blocks) without i
 
 ---
 
-## 2. Vulkan Ray-Traced Cross-Domain Routing
-The Vulkan backend routes activations by casting rays into 3D BVH structures. Dividing the model into three domains raises questions about spatial isolation and routing.
+## 2. Vulkan Ray-Traced Cross-Domain Routing & Superposition
+The Vulkan backend routes activations using a single unified BVH. We have confirmed the architectural design:
 
-### Open Questions:
-* **Spatial Coexistence**: Are the three domains located in the same 3D coordinate space $(x, y, z)$, or are they mathematically isolated?
-  * *Single Coordinate Space*: Linguistic, Cognitive, and Emotional clusters coexist. A ray cast from a Linguistic anchor could physically intersect an Emotional AABB if they overlap in the grid.
-  * *Dimensional/Layer Isolation*: Domains are separated by a dedicated axis (e.g., $z$-axis offset ranges) or exist in entirely separate BVH structures (requiring multiple ray dispatches).
-* **Cross-Domain Activation**: How does an activation ray transition from a syntactic anchor (Linguistic) to select relevant facts (Cognitive) and apply tone (Emotional)? Does it require sequential dispatches, or can a single ray traverse multi-domain intersections?
-
----
-
-## 3. Interaction Mechanics during Sandwich Generation
-The bidirectional sandwich synthesis loop (DNA/RNA-like replication) must merge constraints from all three domains to compute final token logits.
-
-### Open Questions:
-* **Integration Function**: How are the activated nodes from the three domains mathematically blended?
-  * *Linear Combination*: The weights/activations are combined using scalar coefficients:
-    $$W_{final} = \alpha W_{linguistic} + \beta W_{cognitive} + \gamma W_{emotional}$$
-  * *Sequential Filtering*: The Cognitive domain determines the core conceptual candidates, the Linguistic domain acts as a syntactic mask (filtering valid vocabulary), and the Emotional domain applies logit biases to adjust the stylistic expression.
-  * *Tensor Product / Attention*: A multi-head cross-attention mechanism projects the three domain states into a shared space.
+* **Shared Spatial Coexistence (Selected)**: The three domains (Linguistic, Cognitive, and Emotional) coexist within the same 3D coordinate space $(x, y, z)$ and are structured under a single unified Vulkan BVH. 
+* **Quantum Superposition & Collapse Routing (Vector Giao Tiếp)**: Rather than executing sequential ray dispatches (e.g., routing cognitive facts, then linguistic syntax, then emotional tones step-by-step), routing is treated as a quantum superposition and collapse process:
+  * The weights across all three domains exist in a superposition of potential activation states within the same coordinate grid.
+  * Ray dispatches act as measurement operators. The overlapping vectors (communication vectors or "vector giao tiếp") cast from the context origins interact in the grid.
+  * The intersection and closest points of approach of these rays trigger a "collapse" (sụp đổ) of the superposition state, selecting the active nodes that "glow" concurrently.
+  * This single-dispatch design allows the GPU to resolve syntax, facts, and tone in parallel, avoiding execution overhead.
 
 ---
 
-## 4. Tag Format and Query Optimization
-Tags identify Knowledge Blocks and Core Knowledge Nodes, but strings are expensive to compare on GPU registers.
+## 3. Interaction Mechanics & Pipelined GPU Execution
+We have confirmed the execution model for integrating the three domains during token synthesis:
 
-### Open Questions:
-* **GPU-Friendly Tags**: How are Meso-level tags processed in Vulkan compute shaders?
-  * If tags are stored as variable-length strings, GPU ray-queries will suffer from excessive branching and memory overhead.
-  * *Proposed Solution*: Pre-hash tags into 64-bit integers (e.g., MurmurHash3 or FNV-1a) during GGUF conversion, allowing Vulkan shaders to perform fast integer comparisons instead of string matching.
+* **Pipelined Rolling Execution (Cuốn Chiếu Pipeline - Selected)**: Instead of using a static blending formula or a blocking sequential loop, the engine leverages the GPU's massive multi-threading capabilities to run a rolling, pipelined execution model:
+  * **Cognitive-Driven Initiation**: The pipeline is initiated by the Cognitive (tri thức) block activation, which resolves the core factual/logical concepts first.
+  * **Rolling Pipeline (Cuốn Chiếu)**: As soon as the Cognitive block outputs its intermediate representations, the subsequent domains (Linguistic/Textual and Emotional/Synthesis) begin processing these outputs in an overlapping, pipelined fashion. 
+  * The Linguistic domain applies structural syntactic constraints, and the Emotional domain injects stylistic/tonal biases in parallel thread blocks, consuming data as soon as it is pushed from the prior stage.
+  * This avoids synchronization barriers on the GPU, maximizing compute throughput and register reuse.
+
+---
+
+## 4. Tag Format & B-Tree Query Optimization
+We have confirmed the design decision for tag resolution and query acceleration:
+
+* **Hashed Tag Keys with B-Tree Integration (Selected)**: To eliminate the high overhead of string comparison on CPU registers and GPU threads:
+  * Variable-length tags are pre-hashed into 64-bit unsigned integers (`uint64_t` keys using FNV-1a or MurmurHash3) during the GGUF-to-QICF compilation phase.
+  * These `uint64_t` hash keys are applied directly as keys within the model's existing **B-Tree index structure**.
+  * Lookups for blocks and nodes are resolved by searching the B-Tree using the integer hash keys, providing $O(\log N)$ search complexity with zero string comparison branching.
+  * String representations of tags can still be preserved optionally in a separate non-critical metadata table for developer debugging and ontological inspection, keeping the active execution paths purely numeric.
