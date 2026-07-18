@@ -97,6 +97,10 @@ mod ffi {
         pub fn qicf_exec_multi_threaded_run(ctx: *mut c_void) -> bool;
         pub fn qicf_exec_active_shard_count(ctx: *const c_void) -> i32;
         pub fn qicf_exec_get_node_data(ctx: *const c_void, node_id: u64, out_size: *mut usize) -> *const c_void;
+        pub fn qicf_exec_set_sandwich_anchors(ctx: *mut c_void, left: i32, right: i32) -> bool;
+        pub fn qicf_exec_set_masked_positions(ctx: *mut c_void, positions: *const i32, count: u64) -> bool;
+        pub fn qicf_exec_sandwich_generate(ctx: *mut c_void, num_middle: u32) -> bool;
+        pub fn qicf_exec_get_sandwich_output(ctx: *const c_void, out_count: *mut u64) -> *const i32;
 
         pub fn qicf_conv_init(grid_scale: i32) -> *mut c_void;
         pub fn qicf_conv_free(ctx: *mut c_void);
@@ -110,6 +114,9 @@ mod ffi {
         pub fn qicf_vk_create_ray_query_pipeline(ctx: *mut c_void) -> bool;
         pub fn qicf_vk_create_dequant_pipeline(ctx: *mut c_void, quant_type: i32) -> bool;
         pub fn qicf_vk_create_matmul_pipeline(ctx: *mut c_void) -> bool;
+        pub fn qicf_vk_create_software_ray_pipeline(ctx: *mut c_void) -> bool;
+        pub fn qicf_vk_has_software_fallback_pipeline(ctx: *const c_void) -> bool;
+        pub fn qicf_vk_dispatch_software_rays(ctx: *mut c_void, rays: *const c_void, num_rays: u64, hits: *mut c_void, out_active: *mut u64) -> bool;
 
         pub fn qicf_cow_init(ctx: *mut c_void) -> *mut c_void;
         pub fn qicf_cow_free(tc: *mut c_void);
@@ -119,12 +126,23 @@ mod ffi {
         pub fn qicf_cow_rollback(tc: *mut c_void) -> bool;
         pub fn qicf_cow_verify_node(tc: *const c_void, node_id: u64) -> bool;
         pub fn qicf_cow_active_snapshot_count(tc: *const c_void) -> u32;
+
+        pub fn qicf_exec_vram_record_activation(ctx: *mut c_void, node_id: u64, magnitude: c_float);
+        pub fn qicf_exec_vram_prune_low_importance(ctx: *mut c_void, threshold: c_float);
+        pub fn qicf_exec_vram_high_density_sleep(ctx: *mut c_void, node_id: u64);
+        pub fn qicf_exec_vram_wake(ctx: *mut c_void, node_id: u64);
+        pub fn qicf_exec_vram_cosine_similarity(ctx: *const c_void, node_id: u64, x: i32, y: i32, z: i32) -> c_float;
+        pub fn qicf_exec_vram_pruned_bytes(ctx: *const c_void) -> u64;
+        pub fn qicf_exec_vram_sleep_count(ctx: *const c_void) -> u64;
     }
 }
 
 pub struct OlmContext {
     inner: *mut std::ffi::c_void,
 }
+
+unsafe impl Send for OlmContext {}
+unsafe impl Sync for OlmContext {}
 
 impl OlmContext {
     pub fn load(path: &str) -> Result<Self, String> {
@@ -142,6 +160,9 @@ impl Drop for OlmContext {
 pub struct QicfContext {
     inner: *mut std::ffi::c_void,
 }
+
+unsafe impl Send for QicfContext {}
+unsafe impl Sync for QicfContext {}
 
 impl QicfContext {
     pub fn load(path: &str) -> Result<Self, String> {
@@ -246,6 +267,9 @@ pub struct QicfExecContext {
     inner: *mut std::ffi::c_void,
 }
 
+unsafe impl Send for QicfExecContext {}
+unsafe impl Sync for QicfExecContext {}
+
 impl QicfExecContext {
     pub fn new(path: &str) -> Result<Self, String> {
         let cpath = std::ffi::CString::new(path).map_err(|e| e.to_string())?;
@@ -278,6 +302,56 @@ impl QicfExecContext {
             else { Some(std::slice::from_raw_parts(ptr as *const u8, size)) }
         }
     }
+
+    pub fn set_sandwich_anchors(&self, left: i32, right: i32) -> bool {
+        unsafe { ffi::qicf_exec_set_sandwich_anchors(self.inner, left, right) }
+    }
+
+    pub fn set_masked_positions(&self, positions: &[i32]) -> bool {
+        unsafe { ffi::qicf_exec_set_masked_positions(self.inner, positions.as_ptr(), positions.len() as u64) }
+    }
+
+    pub fn sandwich_generate(&self, num_middle: u32) -> bool {
+        unsafe { ffi::qicf_exec_sandwich_generate(self.inner, num_middle) }
+    }
+
+    pub fn get_sandwich_output(&self) -> Option<Vec<i32>> {
+        unsafe {
+            let mut count: u64 = 0;
+            let ptr = ffi::qicf_exec_get_sandwich_output(self.inner as *const _, &mut count);
+            if ptr.is_null() || count == 0 { return None; }
+            let slice = std::slice::from_raw_parts(ptr, count as usize);
+            Some(slice.to_vec())
+        }
+    }
+
+    pub fn vram_record_activation(&self, node_id: u64, magnitude: f32) {
+        unsafe { ffi::qicf_exec_vram_record_activation(self.inner, node_id, magnitude) }
+    }
+
+    pub fn vram_prune_low_importance(&self, threshold: f32) {
+        unsafe { ffi::qicf_exec_vram_prune_low_importance(self.inner, threshold) }
+    }
+
+    pub fn vram_high_density_sleep(&self, node_id: u64) {
+        unsafe { ffi::qicf_exec_vram_high_density_sleep(self.inner, node_id) }
+    }
+
+    pub fn vram_wake(&self, node_id: u64) {
+        unsafe { ffi::qicf_exec_vram_wake(self.inner, node_id) }
+    }
+
+    pub fn vram_cosine_similarity(&self, node_id: u64, x: i32, y: i32, z: i32) -> f32 {
+        unsafe { ffi::qicf_exec_vram_cosine_similarity(self.inner as *const _, node_id, x, y, z) }
+    }
+
+    pub fn vram_pruned_bytes(&self) -> u64 {
+        unsafe { ffi::qicf_exec_vram_pruned_bytes(self.inner as *const _) }
+    }
+
+    pub fn vram_sleep_count(&self) -> u64 {
+        unsafe { ffi::qicf_exec_vram_sleep_count(self.inner as *const _) }
+    }
 }
 
 impl Drop for QicfExecContext {
@@ -287,6 +361,9 @@ impl Drop for QicfExecContext {
 pub struct QicfConverter {
     inner: *mut std::ffi::c_void,
 }
+
+unsafe impl Send for QicfConverter {}
+unsafe impl Sync for QicfConverter {}
 
 impl QicfConverter {
     pub fn new(grid_scale: i32) -> Self {
@@ -307,6 +384,9 @@ pub struct QicfCowTrainingContext {
     inner: *mut std::ffi::c_void,
     _qicf_ctx: *mut std::ffi::c_void,
 }
+
+unsafe impl Send for QicfCowTrainingContext {}
+unsafe impl Sync for QicfCowTrainingContext {}
 
 impl QicfCowTrainingContext {
     pub fn new(qicf_ctx: &QicfContext) -> Option<Self> {
@@ -348,6 +428,9 @@ pub struct QicfVkContext {
     inner: *mut std::ffi::c_void,
 }
 
+unsafe impl Send for QicfVkContext {}
+unsafe impl Sync for QicfVkContext {}
+
 impl QicfVkContext {
     pub fn new() -> Option<Self> {
         let ctx = unsafe { ffi::qicf_vk_init() };
@@ -378,6 +461,26 @@ impl QicfVkContext {
     pub fn create_matmul_pipeline(&self) -> bool {
         unsafe { ffi::qicf_vk_create_matmul_pipeline(self.inner) }
     }
+
+    pub fn create_software_ray_pipeline(&self) -> bool {
+        unsafe { ffi::qicf_vk_create_software_ray_pipeline(self.inner) }
+    }
+
+    pub fn has_software_fallback_pipeline(&self) -> bool {
+        unsafe { ffi::qicf_vk_has_software_fallback_pipeline(self.inner as *const _) }
+    }
+
+    pub fn dispatch_software_rays(&self, rays: &[u8], num_rays: u64, hits: &mut [u8], out_active: &mut u64) -> bool {
+        unsafe {
+            ffi::qicf_vk_dispatch_software_rays(
+                self.inner,
+                rays.as_ptr() as *const _,
+                num_rays,
+                hits.as_mut_ptr() as *mut _,
+                out_active,
+            )
+        }
+    }
 }
 
 impl Drop for QicfVkContext {
@@ -386,6 +489,9 @@ impl Drop for QicfVkContext {
 
 pub mod server;
 pub use server::{start_server, ServerConfig};
+
+pub mod grpc;
+pub use grpc::start_grpc_server;
 
 pub struct Quantizer;
 

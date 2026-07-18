@@ -1,8 +1,6 @@
 #version 460 core
 #extension GL_EXT_shader_explicit_arithmetic_types : enable
 #extension GL_EXT_scalar_block_layout : enable
-#extension GL_KHR_shader_subgroup : enable
-#extension GL_KHR_shader_subgroup_arithmetic : enable
 
 layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 
@@ -112,22 +110,16 @@ void main() {
     }
     barrier();
 
-    if (gtid >= params.num_blocks) return;
-
-    shared_bounds[lid] = input_blocks.blocks[gtid].bounds;
-    vec3 center = (shared_bounds[lid].min + shared_bounds[lid].max) * 0.5;
-    shared_morton[lid] = encode_morton(center, 1024u);
-    shared_ids[lid] = gtid;
-    barrier();
-
-    AABB bound = shared_bounds[lid];
-    for (uint off = gl_SubgroupSize >> 1; off > 0u; off >>= 1) {
-        AABB other = subgroupShuffle(bound, gl_SubgroupInvocationID ^ off);
-        bound.min = min(bound.min, other.min);
-        bound.max = max(bound.max, other.max);
-    }
-    if (gl_SubgroupInvocationID == 0u) {
-        shared_bounds[gl_SubgroupID] = bound;
+    if (gtid < params.num_blocks) {
+        shared_bounds[lid] = input_blocks.blocks[gtid].bounds;
+        vec3 center = (shared_bounds[lid].min + shared_bounds[lid].max) * 0.5;
+        shared_morton[lid] = encode_morton(center, 1024u);
+        shared_ids[lid] = gtid;
+    } else {
+        shared_bounds[lid].min = vec3(1e10);
+        shared_bounds[lid].max = vec3(-1e10);
+        shared_morton[lid] = 0xFFFFFFFF;
+        shared_ids[lid] = 0xFFFFFFFF;
     }
     barrier();
 
@@ -159,7 +151,10 @@ void main() {
         }
     }
 
-    uint leaf_idx = build_leaf(gtid);
+    uint leaf_idx = 0xFFFFFFFF;
+    if (gtid < params.num_blocks) {
+        leaf_idx = build_leaf(gtid);
+    }
     barrier();
 
     if (lid == 0u) {

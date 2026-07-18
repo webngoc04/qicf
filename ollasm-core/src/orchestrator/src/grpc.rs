@@ -1,0 +1,206 @@
+use std::pin::Pin;
+use std::sync::Arc;
+use tokio::sync::mpsc;
+use tonic::{Request, Response, Status, Streaming};
+use futures::Stream;
+
+pub mod ollasm_proto {
+    tonic::include_proto!("ollasm");
+}
+
+use ollasm_proto::{
+    ollasm_service_server::{OllasmService, OllasmServiceServer},
+    ChatRequest, ChatResponse, TrainRequest, TrainEvent,
+    GlowRequest, GlowEvent,
+};
+
+use crate::{QicfContext, QicfExecContext, QicfCowTrainingContext};
+
+type ResponseStream = Pin<Box<dyn Stream<Item = Result<ChatResponse, Status>> + Send>>;
+type TrainStream = Pin<Box<dyn Stream<Item = Result<TrainEvent, Status>> + Send>>;
+type GlowStream = Pin<Box<dyn Stream<Item = Result<GlowEvent, Status>> + Send>>;
+
+#[derive(Clone)]
+pub struct OllasmServiceImpl {
+    pub model_path: Option<String>,
+}
+
+#[tonic::async_trait]
+impl OllasmService for OllasmServiceImpl {
+    type ChatCompletionStream = ResponseStream;
+    type TrainStreamStream = TrainStream;
+    type GlowVisualizeStream = GlowStream;
+
+    async fn chat_completion(
+        &self,
+        request: Request<ChatRequest>,
+    ) -> Result<Response<Self::ChatCompletionStream>, Status> {
+        let req = request.into_inner();
+        let model_path = self.model_path.clone()
+            .ok_or_else(|| Status::unavailable("No model loaded"))?;
+
+        let (tx, rx) = mpsc::channel(128);
+
+        tokio::spawn(async move {
+            let qicf = match QicfContext::load(&model_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(Err(Status::internal(format!("load: {e}")))).await;
+                    return;
+                }
+            };
+            let exec = match QicfExecContext::new(&model_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(Err(Status::internal(format!("exec: {e}")))).await;
+                    return;
+                }
+            };
+            for bid in 0..qicf.block_count() {
+                exec.activate_shard(bid);
+            }
+
+            let tokens: Vec<i32> = req.prompt.bytes().map(|b| b as i32).collect();
+            exec.decode_prompt(&tokens);
+            exec.run();
+
+            let ncnt = qicf.total_nodes();
+            for i in 0..ncnt.min(64) {
+                if let Some(data) = exec.get_node_data(i) {
+                    if data.is_empty() { continue; }
+                    let preview = data[0].to_string();
+                    let resp = ChatResponse {
+                        token: format!("Node[{}]:{}", i, preview),
+                        index: i as u32,
+                        finished: false,
+                    };
+                    if tx.send(Ok(resp)).await.is_err() { break; }
+                }
+            }
+            let _ = tx.send(Ok(ChatResponse {
+                token: String::new(), index: 0, finished: true,
+            })).await;
+        });
+
+        let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+        Ok(Response::new(Box::pin(stream) as Self::ChatCompletionStream))
+    }
+
+    async fn train_stream(
+        &self,
+        request: Request<TrainRequest>,
+    ) -> Result<Response<Self::TrainStreamStream>, Status> {
+        let req = request.into_inner();
+        let model_path = self.model_path.clone()
+            .ok_or_else(|| Status::unavailable("No model loaded"))?;
+
+        let (tx, rx) = mpsc::channel(128);
+
+        tokio::spawn(async move {
+            let qicf = match QicfContext::load(&model_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(Err(Status::internal(format!("load: {e}")))).await;
+                    return;
+                }
+            };
+            let cow = match QicfCowTrainingContext::new(&qicf) {
+                Some(c) => c,
+                None => {
+                    let _ = tx.send(Err(Status::internal("CoW init failed"))).await;
+                    return;
+                }
+            };
+
+            for step in 0..req.steps {
+                let ncnt = qicf.total_nodes();
+                for nid in 0..ncnt {
+                    cow.snapshot_node(nid);
+                }
+                if !cow.write_node_data(0, &req.data) {
+                    cow.rollback();
+                    let _ = tx.send(Ok(TrainEvent {
+                        step, snapshots: 0, committed: 0, status: "rollback".into(),
+                    })).await;
+                    break;
+                }
+                if !cow.commit() { break; }
+
+                let event = TrainEvent {
+                    step: step + 1,
+                    snapshots: cow.active_snapshot_count() as u64,
+                    committed: cow.active_snapshot_count() as u64,
+                    status: "ok".into(),
+                };
+                if tx.send(Ok(event)).await.is_err() { break; }
+            }
+        });
+
+        let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+        Ok(Response::new(Box::pin(stream) as Self::TrainStreamStream))
+    }
+
+    async fn glow_visualize(
+        &self,
+        request: Request<GlowRequest>,
+    ) -> Result<Response<Self::GlowVisualizeStream>, Status> {
+        let req = request.into_inner();
+        let model_path = self.model_path.clone()
+            .ok_or_else(|| Status::unavailable("No model loaded"))?;
+
+        let (tx, rx) = mpsc::channel(128);
+
+        tokio::spawn(async move {
+            let qicf = match QicfContext::load(&model_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(Err(Status::internal(format!("load: {e}")))).await;
+                    return;
+                }
+            };
+            let exec = match QicfExecContext::new(&model_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(Err(Status::internal(format!("exec: {e}")))).await;
+                    return;
+                }
+            };
+            for bid in 0..qicf.block_count() {
+                exec.activate_shard(bid);
+            }
+
+            let ncnt = qicf.total_nodes();
+            for i in 0..ncnt.min(256) {
+                let info = qicf.get_node(i);
+                let event = GlowEvent {
+                    node_id: i,
+                    coord_x: info.coord.x,
+                    coord_y: info.coord.y,
+                    coord_z: info.coord.z,
+                    glow_intensity: 0.5,
+                    block_name: String::new(),
+                };
+                if tx.send(Ok(event)).await.is_err() { break; }
+            }
+        });
+
+        let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+        Ok(Response::new(Box::pin(stream) as Self::GlowVisualizeStream))
+    }
+}
+
+pub async fn start_grpc_server(
+    model_path: Option<String>,
+    addr: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let addr: std::net::SocketAddr = addr.parse()?;
+    let service = OllasmServiceImpl { model_path };
+
+    println!("gRPC server starting on {addr}");
+    tonic::transport::Server::builder()
+        .add_service(OllasmServiceServer::new(service))
+        .serve(addr)
+        .await?;
+
+    Ok(())
+}

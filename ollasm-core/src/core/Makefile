@@ -10,7 +10,17 @@ SRCS = ollasm-quants.c ollasm-format.c ollasm-tensor.c olm_cpu.c qicf-format.c q
 # Auto-detect host architecture for assembly kernels
 UNAME_M := $(shell uname -m)
 ifeq ($(UNAME_M),x86_64)
-    ASM_SRCS = $(wildcard ../kernels/asm/x86/*.S)
+    ASM_SRCS = ../kernels/asm/x86/dot_q4_0_avx512.S \
+               ../kernels/asm/x86/dot_q4_0.S \
+               ../kernels/asm/x86/dot_q4_0_sse2.S \
+               ../kernels/asm/x86/dot_q4_0_sse.S \
+               ../kernels/asm/x86/dot_q4_0_ssse3.S \
+               ../kernels/asm/x86/matmul_avx2_fma_16x6.S \
+               ../kernels/asm/x86/matmul_avx2.S \
+               ../kernels/asm/x86/matmul_avx512.S \
+               ../kernels/asm/x86/matmul_avx.S \
+               ../kernels/asm/x86/matmul_fma4.S \
+               ../kernels/asm/x86/matmul_sse.S
 else ifeq ($(UNAME_M),aarch64)
     ASM_SRCS = $(wildcard ../kernels/asm/arm/*.S)
 else ifneq (,$(filter riscv%,$(UNAME_M)))

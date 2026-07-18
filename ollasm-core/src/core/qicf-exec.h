@@ -10,7 +10,16 @@
 #define QICF_EXEC_MAX_SHARDS      64
 #define QICF_EXEC_MAX_THREADS     64
 #define QICF_EXEC_MAX_TOKENS      2048
+#define QICF_EXEC_MAX_MASKED      1024
+#define QICF_EXEC_MAX_NODES_PER_SHARD 4096
 #define QICF_EXEC_BLOCK_SIZE      4096
+#define QICF_EXEC_VRAM_TRACK_NODES 4096
+
+enum qicf_vram_compact_state {
+    QICF_VRAM_ACTIVE,
+    QICF_VRAM_SLEEP,
+    QICF_VRAM_EVICTED,
+};
 
 enum qicf_mem_type {
     QICF_MEM_CPU,
@@ -54,6 +63,20 @@ struct qicf_exec_context {
 
     struct qicf_mem_region mmap_regions[QICF_EXEC_MAX_SHARDS];
     int            num_mmap_regions;
+
+    int32_t        sandwich_left_anchor;
+    int32_t        sandwich_right_anchor;
+    uint64_t       num_masked_positions;
+    int32_t        masked_positions[QICF_EXEC_MAX_MASKED];
+    int32_t        sandwich_output[QICF_EXEC_MAX_TOKENS];
+    uint64_t       num_sandwich_output;
+
+    uint64_t       vram_activation_freq[QICF_EXEC_VRAM_TRACK_NODES];
+    float          vram_activation_magnitude[QICF_EXEC_VRAM_TRACK_NODES];
+    enum qicf_vram_compact_state vram_node_state[QICF_EXEC_VRAM_TRACK_NODES];
+    uint64_t       vram_total_runs;
+    size_t         vram_pruned_bytes;
+    uint64_t       vram_sleep_count;
 };
 
 enum qicf_exec_token {
@@ -88,5 +111,21 @@ typedef void (*qicf_exec_shard_fn)(struct qicf_exec_context *ctx, struct qicf_ex
 bool qicf_exec_parallel_for(struct qicf_exec_context *ctx, uint32_t num_shards, qicf_exec_shard_fn func, void *userdata);
 
 void *qicf_exec_get_node_data(const struct qicf_exec_context *ctx, uint64_t node_id, size_t *out_size);
+
+bool qicf_exec_set_sandwich_anchors(struct qicf_exec_context *ctx, int32_t left_anchor, int32_t right_anchor);
+bool qicf_exec_set_masked_positions(struct qicf_exec_context *ctx, const int32_t *positions, uint64_t count);
+bool qicf_exec_sandwich_generate(struct qicf_exec_context *ctx, uint32_t num_middle_tokens);
+const int32_t *qicf_exec_get_sandwich_output(const struct qicf_exec_context *ctx,
+                                               uint64_t *out_count);
+
+void qicf_exec_vram_record_activation(struct qicf_exec_context *ctx, uint64_t node_id, float magnitude);
+void qicf_exec_vram_prune_low_importance(struct qicf_exec_context *ctx, float cosine_threshold);
+void qicf_exec_vram_high_density_sleep(struct qicf_exec_context *ctx, uint64_t node_id);
+void qicf_exec_vram_wake(struct qicf_exec_context *ctx, uint64_t node_id);
+float qicf_exec_vram_cosine_similarity(const struct qicf_exec_context *ctx,
+                                        uint64_t node_id,
+                                        int32_t prompt_x, int32_t prompt_y, int32_t prompt_z);
+uint64_t qicf_exec_vram_pruned_bytes(const struct qicf_exec_context *ctx);
+uint64_t qicf_exec_vram_sleep_count(const struct qicf_exec_context *ctx);
 
 #endif

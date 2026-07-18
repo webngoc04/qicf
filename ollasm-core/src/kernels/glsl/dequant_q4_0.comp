@@ -21,7 +21,7 @@ void main() {
     if (gid >= params.num_blocks << 1) return;
 
     uint block_idx = gid >> 1;
-    uint half = gid & 1u;
+    uint half_idx = gid & 1u;
 
     uint block_byte = block_idx * 18u;
     uint addr = block_byte >> 2;
@@ -36,7 +36,7 @@ void main() {
     uint d_raw = (w0 >> (skew << 3)) & 0xFFFFu;
     float d = unpackHalf2x16(d_raw | (d_raw << 16u)).x;
 
-    uint qs_byte = block_byte + 2u + (half << 3);
+    uint qs_byte = block_byte + 2u + (half_idx << 3);
     uint qs_addr = qs_byte >> 2;
     uint qs_skew = qs_byte & 3u;
     uint ss = qs_skew << 3;
@@ -52,7 +52,7 @@ void main() {
         qs.y |= input_buf.data[qs_addr + 2u] << (32u - ss);
     }
 
-    uint out_idx = block_idx * 32u + (half << 4) + params.output_offset;
+    uint out_idx = block_idx * 32u + (half_idx << 4) + params.output_offset;
 
     for (uint i = 0u; i < 4u; i++) {
         uint byte = (qs.x >> (i << 3)) & 0xFFu;

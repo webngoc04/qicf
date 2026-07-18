@@ -1,0 +1,131 @@
+#version 460 core
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_KHR_shader_subgroup : enable
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct AABB {
+    vec3 min;
+    vec3 max;
+};
+
+struct ActivationRay {
+    vec3 origin;
+    vec3 direction;
+    float tmin;
+    float tmax;
+    uint  token_id;
+    uint  query_id;
+};
+
+struct HitResult {
+    uint  block_id;
+    float t;
+    uint  node_id;
+    uint  hit;
+    float activation_strength;
+};
+
+struct BVHNode {
+    AABB  bounds;
+    uint  left_child;
+    uint  right_child;
+    uint  block_id;
+    uint  primitive_count;
+    uint  first_primitive;
+    uint  is_leaf;
+};
+
+struct BlockMeta {
+    AABB  aabb;
+    uint  block_id;
+    uint  node_offset;
+    uint  node_count;
+};
+
+layout(std430, binding = 0) readonly buffer Rays {
+    ActivationRay rays[];
+} ray_buffer;
+
+layout(std430, binding = 1) readonly buffer BVHInput {
+    BVHNode nodes[];
+} bvh_buffer;
+
+layout(std430, binding = 2) buffer Hits {
+    HitResult hits[];
+} hit_buffer;
+
+layout(std430, binding = 3) readonly buffer BlockInput {
+    BlockMeta blocks[];
+} block_buffer;
+
+layout(push_constant) uniform PushConstants {
+    uint num_rays;
+    uint num_blocks;
+    float glow_threshold;
+    float activation_decay;
+} params;
+
+bool ray_aabb_intersect(vec3 origin, vec3 dir, AABB box, out float t) {
+    vec3 inv_dir = 1.0 / dir;
+    vec3 t0 = (box.min - origin) * inv_dir;
+    vec3 t1 = (box.max - origin) * inv_dir;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float t_enter = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
+    float t_exit = min(min(tmax.x, tmax.y), tmax.z);
+    t = t_enter;
+    return t_exit >= t_enter && t_exit > 0.0;
+}
+
+void traverse_bvh(uint ray_idx, vec3 origin, vec3 dir) {
+    uint stack[32];
+    uint stack_ptr = 0;
+    float best_t = 1e30;
+    uint hit_node = 0;
+    bool any_hit = false;
+
+    stack[stack_ptr++] = 0;
+
+    while (stack_ptr > 0) {
+        uint node_idx = stack[--stack_ptr];
+        BVHNode node = bvh_buffer.nodes[node_idx];
+
+        float t;
+        if (!ray_aabb_intersect(origin, dir, node.bounds, t))
+            continue;
+
+        if (node.is_leaf > 0) {
+            if (t < best_t) {
+                best_t = t;
+                hit_node = node_idx;
+                any_hit = true;
+            }
+        } else {
+            if (node.right_child < 32) {
+                stack[stack_ptr++] = node.right_child;
+            }
+            if (node.left_child < 32) {
+                stack[stack_ptr++] = node.left_child;
+            }
+        }
+    }
+
+    if (any_hit && ray_idx < params.num_rays) {
+        HitResult hr;
+        hr.block_id = bvh_buffer.nodes[hit_node].block_id;
+        hr.t = best_t;
+        hr.node_id = bvh_buffer.nodes[hit_node].first_primitive;
+        hr.hit = 1;
+        hr.activation_strength = params.glow_threshold / (best_t + 0.001);
+        hit_buffer.hits[ray_idx] = hr;
+    }
+}
+
+void main() {
+    uint ray_idx = gl_GlobalInvocationID.x;
+    if (ray_idx >= params.num_rays) return;
+
+    ActivationRay ray = ray_buffer.rays[ray_idx];
+    traverse_bvh(ray_idx, ray.origin, ray.direction);
+}

@@ -1,4 +1,5 @@
 fn main() {
+    tonic_build::compile_protos("proto/ollasm.proto").unwrap_or(());
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let core_dir = root.join("../core");
     let kern_dir = root.join("../kernels");

@@ -1,8 +1,5 @@
 #version 460 core
-#extension GL_EXT_ray_query : enable
-#extension GL_EXT_nonuniform_qualifier : enable
-#extension GL_EXT_buffer_reference : enable
-#extension GL_KHR_shader_subgroup : enable
+
 
 layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 
@@ -80,7 +77,11 @@ void main() {
     if (ray_id >= params.num_rays) return;
 
     ActivationRay ray = ray_buffer.rays[ray_id];
-    vec3 inv_dir = 1.0 / ray.direction;
+    vec3 inv_dir = vec3(
+        ray.direction.x == 0.0 ? 1e5 : 1.0 / ray.direction.x,
+        ray.direction.y == 0.0 ? 1e5 : 1.0 / ray.direction.y,
+        ray.direction.z == 0.0 ? 1e5 : 1.0 / ray.direction.z
+    );
 
     HitResult best;
     best.hit = 0u;
@@ -116,9 +117,6 @@ void main() {
             mask |= uint(hit_hash3 != 0xFFFFFFFF) << 3;
         }
 
-        uvec4 ballot = subgroupBallot(mask != 0u);
-        if (ballot.x == 0u) continue;
-
         if (mask != 0u) {
             uint best_i = i;
             float best_t = ray.tmax;
@@ -149,8 +147,7 @@ void main() {
 
             uint noff = node_map.data[best_i * 2u];
             uint ncnt = node_map.data[best_i * 2u + 1u];
-            uint base_id = node_map.data.length() > 2u * params.num_blocks
-                ? node_map.data[2u * params.num_blocks] : 0u;
+            uint base_id = 0u;
             uint pid = uint(best.t * float(ncnt));
             if (pid >= ncnt) pid = ncnt - 1u;
             best.node_id = base_id + noff + pid;

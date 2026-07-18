@@ -5,6 +5,36 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <vulkan/vulkan.h>
+
+struct qicf_vk_context;
+
+enum qicf_vk_buffer_usage {
+    QICF_VK_BUF_STORAGE_READ,
+    QICF_VK_BUF_STORAGE_WRITE,
+    QICF_VK_BUF_STORAGE_READ_WRITE,
+    QICF_VK_BUF_STAGING,
+};
+
+struct qicf_vk_buffer {
+    VkBuffer       buf;
+    VkDeviceMemory mem;
+    size_t         size;
+    void          *mapped;
+    enum qicf_vk_buffer_usage usage;
+    bool           valid;
+};
+
+struct qicf_vk_model_data {
+    struct qicf_vk_buffer bvh_buffer;
+    struct qicf_vk_buffer blocks_buffer;
+    struct qicf_vk_buffer nodemap_buffer;
+    uint64_t              bvh_node_count;
+    uint64_t              num_blocks;
+    bool                  valid;
+};
+
+void qicf_vk_free_model_data_helper(struct qicf_vk_context *vk_ctx, struct qicf_context *model_ctx);
 
 #define QICF_VK_MAX_SHADERS      16
 #define QICF_VK_MAX_DESCRIPTORS  16
@@ -19,12 +49,6 @@ enum qicf_vk_shader_stage {
     QICF_VK_SHADER_RAY_CLOSEST_HIT,
 };
 
-enum qicf_vk_buffer_usage {
-    QICF_VK_BUF_STORAGE_READ,
-    QICF_VK_BUF_STORAGE_WRITE,
-    QICF_VK_BUF_STORAGE_READ_WRITE,
-    QICF_VK_BUF_STAGING,
-};
 
 struct qicf_vk_aabb {
     float min_x, min_y, min_z;
@@ -48,6 +72,9 @@ struct qicf_vk_hit {
 
 struct qicf_vk_context;
 
+struct qicf_vk_model_data *qicf_vk_model_data_alloc(void);
+void qicf_vk_model_data_free(VkDevice dev, struct qicf_vk_model_data *md);
+
 struct qicf_vk_context *qicf_vk_init(void);
 void qicf_vk_free(struct qicf_vk_context *ctx);
 
@@ -65,6 +92,7 @@ bool qicf_vk_create_dequant_pipeline(struct qicf_vk_context *ctx,
 bool qicf_vk_create_matmul_pipeline(struct qicf_vk_context *ctx);
 
 bool qicf_vk_build_bvh(struct qicf_vk_context *ctx,
+                        struct qicf_context *model_ctx,
                         const struct qicf_vk_aabb *aabbs,
                         const uint64_t *block_ids,
                         const uint64_t *node_offsets,
@@ -72,10 +100,20 @@ bool qicf_vk_build_bvh(struct qicf_vk_context *ctx,
                         uint64_t num_blocks);
 
 bool qicf_vk_dispatch_rays(struct qicf_vk_context *ctx,
+                            struct qicf_context *model_ctx,
                             const struct qicf_vk_ray *rays,
                             uint64_t num_rays,
                             struct qicf_vk_hit *hits,
                             uint64_t *out_num_active);
+
+bool qicf_vk_create_software_ray_pipeline(struct qicf_vk_context *ctx);
+bool qicf_vk_has_software_fallback_pipeline(struct qicf_vk_context *ctx);
+
+bool qicf_vk_dispatch_software_rays(struct qicf_vk_context *ctx,
+                                     const struct qicf_vk_ray *rays,
+                                     uint64_t num_rays,
+                                     struct qicf_vk_hit *hits,
+                                     uint64_t *out_num_active);
 
 bool qicf_vk_dequant(struct qicf_vk_context *ctx,
                       const void *input, size_t input_size,

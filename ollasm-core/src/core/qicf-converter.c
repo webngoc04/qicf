@@ -258,3 +258,181 @@ uint8_t qicf_conv_select_bit_width(float density) {
     if (density >= 0.1f) return 2;
     return 1;
 }
+
+struct qicf_conv_projection qicf_conv_project_kmeans(
+    struct qicf_conv_context *ctx,
+    const float *weight_data,
+    uint64_t num_rows,
+    uint64_t num_cols,
+    uint32_t k_clusters,
+    uint32_t max_iterations) {
+
+    struct qicf_conv_projection proj;
+    memset(&proj, 0, sizeof(proj));
+    proj.method = QICF_CONV_PROJ_LINEAR;
+
+    if (num_rows == 0 || num_cols == 0 || k_clusters == 0) return proj;
+    if (k_clusters > 256) k_clusters = 256;
+    if (max_iterations == 0) max_iterations = 50;
+
+    uint64_t n_points = num_rows;
+    float (*points)[2] = malloc(n_points * sizeof(float[2]));
+    if (!points) return proj;
+
+    for (uint64_t i = 0; i < n_points; i++) {
+        float row_sum = 0.0f;
+        for (uint64_t j = 0; j < num_cols; j++) {
+            row_sum += weight_data ? fabsf(weight_data[i * num_cols + j]) : 1.0f;
+        }
+        points[i][0] = (float)i;
+        points[i][1] = row_sum / (float)num_cols;
+    }
+
+    float (*centroids)[2] = calloc(k_clusters, sizeof(float[2]));
+    uint32_t *assignments = calloc(n_points, sizeof(uint32_t));
+    uint32_t *counts = calloc(k_clusters, sizeof(uint32_t));
+    if (!centroids || !assignments || !counts) {
+        free(points); free(centroids); free(assignments); free(counts);
+        return proj;
+    }
+
+    for (uint32_t k = 0; k < k_clusters; k++) {
+        uint64_t idx = (k * n_points) / k_clusters;
+        if (idx >= n_points) idx = n_points - 1;
+        centroids[k][0] = points[idx][0];
+        centroids[k][1] = points[idx][1];
+    }
+
+    for (uint32_t iter = 0; iter < max_iterations; iter++) {
+        uint32_t changed = 0;
+        for (uint64_t i = 0; i < n_points; i++) {
+            float best_dist = INFINITY;
+            uint32_t best_k = 0;
+            for (uint32_t k = 0; k < k_clusters; k++) {
+                float dx = points[i][0] - centroids[k][0];
+                float dy = points[i][1] - centroids[k][1];
+                float dist = dx * dx + dy * dy;
+                if (dist < best_dist) {
+                    best_dist = dist;
+                    best_k = k;
+                }
+            }
+            if (assignments[i] != best_k) {
+                assignments[i] = best_k;
+                changed++;
+            }
+        }
+        if (changed == 0) break;
+
+        memset(centroids, 0, k_clusters * sizeof(float[2]));
+        memset(counts, 0, k_clusters * sizeof(uint32_t));
+        for (uint64_t i = 0; i < n_points; i++) {
+            uint32_t k = assignments[i];
+            centroids[k][0] += points[i][0];
+            centroids[k][1] += points[i][1];
+            counts[k]++;
+        }
+        for (uint32_t k = 0; k < k_clusters; k++) {
+            if (counts[k] > 0) {
+                centroids[k][0] /= (float)counts[k];
+                centroids[k][1] /= (float)counts[k];
+            }
+        }
+    }
+
+    uint64_t *cluster_sizes = calloc(k_clusters, sizeof(uint64_t));
+    uint64_t *cluster_starts = calloc(k_clusters, sizeof(uint64_t));
+    if (!cluster_sizes || !cluster_starts) {
+        free(points); free(centroids); free(assignments); free(counts);
+        free(cluster_sizes); free(cluster_starts);
+        return proj;
+    }
+
+    for (uint64_t i = 0; i < n_points; i++) {
+        cluster_sizes[assignments[i]]++;
+    }
+
+    uint64_t total_mappings = 0;
+    for (uint32_t k = 0; k < k_clusters; k++) {
+        if (cluster_sizes[k] > 0) total_mappings++;
+    }
+
+    if (total_mappings == 0) {
+        free(points); free(centroids); free(assignments); free(counts);
+        free(cluster_sizes); free(cluster_starts);
+        return proj;
+    }
+
+    proj.mappings = calloc(total_mappings, sizeof(struct qicf_conv_3d_mapping));
+    if (!proj.mappings) {
+        free(points); free(centroids); free(assignments); free(counts);
+        free(cluster_sizes); free(cluster_starts);
+        return proj;
+    }
+
+    uint64_t cluster_idx = 0;
+    for (uint32_t k = 0; k < k_clusters; k++) {
+        if (cluster_sizes[k] == 0) continue;
+
+        struct qicf_conv_3d_mapping *m = &proj.mappings[cluster_idx];
+        uint64_t start_row = n_points, end_row = 0;
+        for (uint64_t i = 0; i < n_points; i++) {
+            if (assignments[i] == k) {
+                if (i < start_row) start_row = i;
+                if (i > end_row) end_row = i;
+            }
+        }
+
+        m->original_row_start = start_row;
+        m->original_row_end = end_row + 1;
+        m->original_col_start = 0;
+        m->original_col_end = num_cols;
+
+        m->x = (int32_t)((float)centroids[k][0] * ctx->grid_scale / (float)num_rows);
+        m->y = (int32_t)(centroids[k][1] * 100.0f);
+        m->z = (int32_t)((float)k * ctx->grid_scale / (float)k_clusters);
+
+        m->extent_x = ctx->grid_scale / (int32_t)k_clusters;
+        if (m->extent_x < 1) m->extent_x = 1;
+        m->extent_y = 10;
+        m->extent_z = 1;
+
+        if (weight_data) {
+            uint64_t block_elems = (end_row + 1 - start_row) * num_cols;
+            qicf_conv_compute_density(m, weight_data + start_row * num_cols, block_elems);
+        } else {
+            m->density = 0.5f;
+        }
+        m->assigned_bit_width = qicf_conv_select_bit_width(m->density);
+
+        cluster_idx++;
+    }
+
+    proj.num_mappings = cluster_idx;
+    if (cluster_idx > 0) {
+        proj.grid_min = (struct qicf_coord){
+            proj.mappings[0].x, proj.mappings[0].y, proj.mappings[0].z
+        };
+        proj.grid_max = proj.grid_min;
+        for (uint64_t i = 1; i < cluster_idx; i++) {
+            if (proj.mappings[i].x < proj.grid_min.x) proj.grid_min.x = proj.mappings[i].x;
+            if (proj.mappings[i].y < proj.grid_min.y) proj.grid_min.y = proj.mappings[i].y;
+            if (proj.mappings[i].z < proj.grid_min.z) proj.grid_min.z = proj.mappings[i].z;
+            if (proj.mappings[i].x > proj.grid_max.x) proj.grid_max.x = proj.mappings[i].x;
+            if (proj.mappings[i].y > proj.grid_max.y) proj.grid_max.y = proj.mappings[i].y;
+            if (proj.mappings[i].z > proj.grid_max.z) proj.grid_max.z = proj.mappings[i].z;
+        }
+    }
+
+    if (ctx->projection.mappings) free(ctx->projection.mappings);
+    ctx->projection = proj;
+
+    free(points);
+    free(centroids);
+    free(assignments);
+    free(counts);
+    free(cluster_sizes);
+    free(cluster_starts);
+
+    return proj;
+}

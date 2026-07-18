@@ -66,8 +66,19 @@ struct qicf_node_info {
 
 uint32_t qicf_node_checksum(const void *data, size_t data_size);
 
-struct qicf_block_entry;
-struct qicf_index_tree_node;
+struct qicf_block_entry {
+    struct qicf_block_info info;
+    uint64_t first_node_id;
+    uint64_t node_count;
+};
+
+struct qicf_index_tree_node {
+    uint64_t is_leaf;
+    uint64_t key_count;
+    uint64_t keys[QICF_INDEX_TREE_ORDER - 1];
+    uint64_t values[QICF_INDEX_TREE_ORDER - 1];
+    uint64_t children[QICF_INDEX_TREE_ORDER];
+};
 
 struct qicf_node_entry {
     struct qicf_node_info info;
@@ -88,6 +99,7 @@ struct qicf_context {
     uint64_t n_tree_nodes;
     uint64_t tree_capacity;
     size_t alignment;
+    void *backend_data;
 };
 
 struct qicf_context *qicf_init_empty(void);

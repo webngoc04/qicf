@@ -106,73 +106,131 @@ extern float vec_dot_q4_0_q8_0_rvv(int n, const void *x, const void *y);
 extern float vec_dot_q4_0_q8_0_rvv_m4(int n, const void *x, const void *y);
 extern float vec_dot_q4_0_q8_0_rvv_m8(int n, const void *x, const void *y);
 
+struct x86_matmul_option {
+    unsigned int required_mask;
+    void (*fn)(float *, const float *, const float *, int, int, int);
+};
+
+struct x86_dot_option {
+    unsigned int required_mask;
+    float (*fn)(int, const void *, const void *);
+};
+
 static void olm_init_x86(unsigned int feat) {
-    // Best matmul: prefer AVX-512 > AVX2+FMA > AVX2 > AVX > SSE > FMA4
-    if (feat & OLM_CPU_FEAT_AVX512) {
-        olm_matmul_fn = matmul_avx512;
-    } else if (feat & OLM_CPU_FEAT_AVX2 && feat & OLM_CPU_FEAT_FMA3) {
-        olm_matmul_fn = matmul_avx2_fma_16x6;
-    } else if (feat & OLM_CPU_FEAT_AVX2) {
-        olm_matmul_fn = matmul_avx2;
-    } else if (feat & OLM_CPU_FEAT_AVX) {
-        olm_matmul_fn = matmul_avx;
-    } else if (feat & OLM_CPU_FEAT_FMA4) {
-        olm_matmul_fn = matmul_fma4;
-    } else if (feat & OLM_CPU_FEAT_SSE) {
-        olm_matmul_fn = matmul_sse;
+    static const struct x86_matmul_option matmul_opts[] = {
+        { OLM_CPU_FEAT_AVX512, matmul_avx512 },
+        { OLM_CPU_FEAT_AVX2 | OLM_CPU_FEAT_FMA3, matmul_avx2_fma_16x6 },
+        { OLM_CPU_FEAT_AVX2, matmul_avx2 },
+        { OLM_CPU_FEAT_AVX, matmul_avx },
+        { OLM_CPU_FEAT_FMA4, matmul_fma4 },
+        { OLM_CPU_FEAT_SSE, matmul_sse },
+    };
+
+    static const struct x86_dot_option dot_opts[] = {
+        { OLM_CPU_FEAT_AVX512, vec_dot_q4_0_q8_0_avx512 },
+        { OLM_CPU_FEAT_AVX2, vec_dot_q4_0_q8_0_avx2 },
+        { OLM_CPU_FEAT_SSE4_1, vec_dot_q4_0_q8_0_sse },
+    };
+
+    // Match best matmul
+    for (size_t i = 0; i < sizeof(matmul_opts) / sizeof(matmul_opts[0]); i++) {
+        if ((feat & matmul_opts[i].required_mask) == matmul_opts[i].required_mask) {
+            olm_matmul_fn = matmul_opts[i].fn;
+            break;
+        }
     }
 
-    // Best dot product
-    if (feat & OLM_CPU_FEAT_AVX2) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_avx2;
-    } else if (feat & OLM_CPU_FEAT_AVX512) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_avx512;
-    } else if (feat & OLM_CPU_FEAT_SSE4_1) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_sse;
+    // Match best dot product
+    for (size_t i = 0; i < sizeof(dot_opts) / sizeof(dot_opts[0]); i++) {
+        if ((feat & dot_opts[i].required_mask) == dot_opts[i].required_mask) {
+            olm_vec_dot_q4_0_q8_0_fn = dot_opts[i].fn;
+            break;
+        }
     }
 }
+
+
+struct arm_matmul_option {
+    unsigned int required_mask;
+    void (*fn)(float *, const float *, const float *, int, int, int);
+};
+
+struct arm_dot_option {
+    unsigned int required_mask;
+    float (*fn)(int, const void *, const void *);
+};
 
 static void olm_init_arm(unsigned int feat) {
-    // Best matmul: SVE2 > SVE > NEON dotprod > NEON > quantized
-    if (feat & OLM_CPU_FEAT_SVE2) {
-        olm_matmul_fn = matmul_sve2;
-    } else if (feat & OLM_CPU_FEAT_SVE) {
-        olm_matmul_fn = matmul_sve;
-    } else if (feat & OLM_CPU_FEAT_NEON_DOTPROD) {
-        olm_matmul_fn = matmul_neon_dotprod;
-    } else if (feat & OLM_CPU_FEAT_NEON) {
-        olm_matmul_fn = matmul_neon;
+    static const struct arm_matmul_option matmul_opts[] = {
+        { OLM_CPU_FEAT_SVE2, matmul_sve2 },
+        { OLM_CPU_FEAT_SVE, matmul_sve },
+        { OLM_CPU_FEAT_NEON_DOTPROD, matmul_neon_dotprod },
+        { OLM_CPU_FEAT_NEON, matmul_neon },
+    };
+
+    static const struct arm_dot_option dot_opts[] = {
+        { OLM_CPU_FEAT_SVE, vec_dot_q4_0_q8_0_sve },
+        { OLM_CPU_FEAT_NEON_DOTPROD, vec_dot_q4_0_q8_0_neon_dotprod },
+        { OLM_CPU_FEAT_NEON, vec_dot_q4_0_q8_0_neon },
+    };
+
+    // Match best matmul
+    for (size_t i = 0; i < sizeof(matmul_opts) / sizeof(matmul_opts[0]); i++) {
+        if ((feat & matmul_opts[i].required_mask) == matmul_opts[i].required_mask) {
+            olm_matmul_fn = matmul_opts[i].fn;
+            break;
+        }
     }
 
-    // Best dot product
-    if (feat & OLM_CPU_FEAT_SVE) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_sve;
-    } else if (feat & OLM_CPU_FEAT_NEON_DOTPROD) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_neon_dotprod;
-    } else if (feat & OLM_CPU_FEAT_NEON) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_neon;
+    // Match best dot product
+    for (size_t i = 0; i < sizeof(dot_opts) / sizeof(dot_opts[0]); i++) {
+        if ((feat & dot_opts[i].required_mask) == dot_opts[i].required_mask) {
+            olm_vec_dot_q4_0_q8_0_fn = dot_opts[i].fn;
+            break;
+        }
     }
 }
+
+struct riscv_matmul_option {
+    unsigned int required_mask;
+    void (*fn)(float *, const float *, const float *, int, int, int);
+};
+
+struct riscv_dot_option {
+    unsigned int required_mask;
+    float (*fn)(int, const void *, const void *);
+};
 
 static void olm_init_riscv(unsigned int feat) {
-    // Best matmul: RVV m8 > m4 > seg > m1
-    if (feat & OLM_CPU_FEAT_RVV_M8) {
-        olm_matmul_fn = matmul_rvv_m8;
-    } else if (feat & OLM_CPU_FEAT_RVV_M4) {
-        olm_matmul_fn = matmul_rvv_m4;
-    } else if (feat & OLM_CPU_FEAT_RVV) {
-        olm_matmul_fn = matmul_rvv_seg;
+    static const struct riscv_matmul_option matmul_opts[] = {
+        { OLM_CPU_FEAT_RVV_M8, matmul_rvv_m8 },
+        { OLM_CPU_FEAT_RVV_M4, matmul_rvv_m4 },
+        { OLM_CPU_FEAT_RVV, matmul_rvv_seg },
+    };
+
+    static const struct riscv_dot_option dot_opts[] = {
+        { OLM_CPU_FEAT_RVV_M8, vec_dot_q4_0_q8_0_rvv_m8 },
+        { OLM_CPU_FEAT_RVV_M4, vec_dot_q4_0_q8_0_rvv_m4 },
+        { OLM_CPU_FEAT_RVV, vec_dot_q4_0_q8_0_rvv },
+    };
+
+    // Match best matmul
+    for (size_t i = 0; i < sizeof(matmul_opts) / sizeof(matmul_opts[0]); i++) {
+        if ((feat & matmul_opts[i].required_mask) == matmul_opts[i].required_mask) {
+            olm_matmul_fn = matmul_opts[i].fn;
+            break;
+        }
     }
 
-    // Best dot product
-    if (feat & OLM_CPU_FEAT_RVV_M8) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_rvv_m8;
-    } else if (feat & OLM_CPU_FEAT_RVV_M4) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_rvv_m4;
-    } else if (feat & OLM_CPU_FEAT_RVV) {
-        olm_vec_dot_q4_0_q8_0_fn = vec_dot_q4_0_q8_0_rvv;
+    // Match best dot product
+    for (size_t i = 0; i < sizeof(dot_opts) / sizeof(dot_opts[0]); i++) {
+        if ((feat & dot_opts[i].required_mask) == dot_opts[i].required_mask) {
+            olm_vec_dot_q4_0_q8_0_fn = dot_opts[i].fn;
+            break;
+        }
     }
 }
+
 
 void olm_init_cpu(void) {
     unsigned int feat = olm_cpu_features();

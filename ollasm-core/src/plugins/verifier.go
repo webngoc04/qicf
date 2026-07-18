@@ -208,36 +208,117 @@ func (v *Verifier) ReachConsensus(results []SourceResult, query string) Consensu
 	}
 }
 
+type Concept struct {
+	Name     string
+	Synonyms []string
+	Antonyms []string
+}
+
+type ConceptGraph struct {
+	Concepts map[string]*Concept
+}
+
+func NewConceptGraph() *ConceptGraph {
+	g := &ConceptGraph{
+		Concepts: make(map[string]*Concept),
+	}
+
+	// Add Logic concepts
+	g.AddConcept("logical consistency", []string{"consistent", "logical", "valid"}, []string{"contradictory", "inconsistent", "impossible", "paradox"})
+
+	// Add Temporal concepts
+	g.AddConcept("cause precedes effect", []string{"precede", "before", "cause"}, []string{"after", "follow", "succeed"})
+
+	// Add Epistemology concepts
+	g.AddConcept("verifiable evidence", []string{"verified", "evidence", "proven", "fact"}, []string{"unverified", "rumor", "speculation", "no evidence"})
+
+	// Add Ontology concepts
+	g.AddConcept("identity consistency", []string{"identity", "distinct", "unique"}, []string{"mismatch", "identical mismatch", "category error"})
+
+	return g
+}
+
+func (g *ConceptGraph) AddConcept(name string, synonyms, antonyms []string) {
+	c := &Concept{
+		Name:     name,
+		Synonyms: synonyms,
+		Antonyms: antonyms,
+	}
+	g.Concepts[name] = c
+	for _, syn := range synonyms {
+		g.Concepts[strings.ToLower(syn)] = c
+	}
+}
+
+type OntologyRule struct {
+	Category    string
+	ConceptName string
+	Severity    string
+}
+
+type OntologyDB struct {
+	graph *ConceptGraph
+	rules []OntologyRule
+}
+
+func NewOntologyDB() *OntologyDB {
+	return &OntologyDB{
+		graph: NewConceptGraph(),
+		rules: []OntologyRule{
+			{Category: "logic", ConceptName: "logical consistency", Severity: "hard"},
+			{Category: "temporal", ConceptName: "cause precedes effect", Severity: "hard"},
+			{Category: "epistemology", ConceptName: "verifiable evidence", Severity: "soft"},
+			{Category: "ontology", ConceptName: "identity consistency", Severity: "soft"},
+		},
+	}
+}
+
+func (db *OntologyDB) Check(statement string, foundationNodes []FoundationNode) (bool, string) {
+	lower := strings.ToLower(statement)
+
+	for _, rule := range db.rules {
+		concept, exists := db.graph.Concepts[rule.ConceptName]
+		if !exists {
+			continue
+		}
+
+		hasSynonym := false
+		matchedSyn := ""
+		for _, syn := range concept.Synonyms {
+			if strings.Contains(lower, syn) {
+				hasSynonym = true
+				matchedSyn = syn
+				break
+			}
+		}
+
+		if hasSynonym {
+			for _, ant := range concept.Antonyms {
+				if strings.Contains(lower, ant) {
+					for _, fn := range foundationNodes {
+						if fn.Category == rule.Category {
+							return false, fmt.Sprintf("semantic contradiction detected for concept '%s': statement combines '%s' and antonym '%s', violating foundation rule '%s'",
+								rule.ConceptName, matchedSyn, ant, rule.Category)
+						}
+					}
+				}
+			}
+		}
+	}
+	return true, ""
+}
+
 func (v *Verifier) CheckAgainstFoundation(fact ConsensusFact) (bool, string) {
 	v.mu.RLock()
 	nodes := v.foundationNodes
+	ontology := NewOntologyDB()
 	v.mu.RUnlock()
 
 	if fact.Statement == "" {
 		return false, "empty statement cannot be verified"
 	}
 
-	lowerStmt := strings.ToLower(fact.Statement)
-
-	for _, fn := range nodes {
-		lowerFn := strings.ToLower(fn.Statement)
-
-		if fn.Category == "logic" {
-			if strings.Contains(lowerStmt, "contradict") || strings.Contains(lowerStmt, "impossible") {
-				if !strings.Contains(lowerFn, lowerStmt) {
-					return false, fmt.Sprintf("contradicts foundation node %d: %s", fn.ID, fn.Statement)
-				}
-			}
-		}
-
-		if fn.Category == "temporal" && strings.Contains(lowerStmt, "before") {
-			if strings.Contains(lowerStmt, "effect before cause") {
-				return false, fmt.Sprintf("violates temporal foundation node %d: %s", fn.ID, fn.Statement)
-			}
-		}
-	}
-
-	return true, ""
+	return ontology.Check(fact.Statement, nodes)
 }
 
 func (v *Verifier) LogicalConsistencyCheck(fact ConsensusFact, schema []byte) (bool, string) {

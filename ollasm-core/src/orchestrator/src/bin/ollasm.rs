@@ -54,6 +54,17 @@ enum Commands {
         #[arg(long, default_value_t = 8080)]
         port: u16,
     },
+    /// Bidirectional sandwich generation (DNA/RNA-like synthesis)
+    Sandwich {
+        #[arg(short, long)]
+        model: PathBuf,
+        #[arg(short, long)]
+        left: String,
+        #[arg(short, long)]
+        right: String,
+        #[arg(short, long, default_value = "8")]
+        middle: u32,
+    },
 }
 
 fn main() {
@@ -69,6 +80,8 @@ fn main() {
             cmd_inspect(&model, verbose),
         Commands::Serve { model, host, port } =>
             cmd_serve(model.as_deref(), &host, port),
+        Commands::Sandwich { model, left, right, middle } =>
+            cmd_sandwich(&model, &left, &right, middle),
     }
 }
 
@@ -292,17 +305,66 @@ fn cmd_inspect(model: &std::path::Path, verbose: bool) {
     }
 }
 
+fn cmd_sandwich(model: &std::path::Path, left: &str, right: &str, middle: u32) {
+    let model_str = model.to_string_lossy();
+    let qicf = match QicfContext::load(&model_str) {
+        Ok(c) => c,
+        Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
+    };
+    let exec = match QicfExecContext::new(&model_str) {
+        Ok(c) => c,
+        Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
+    };
+    for bid in 0..qicf.block_count() {
+        exec.activate_shard(bid);
+    }
+
+    let left_tokens: Vec<i32> = left.bytes().map(|b| b as i32).collect();
+    let right_tokens: Vec<i32> = right.bytes().map(|b| b as i32).collect();
+    let left_anchor = left_tokens.last().copied().unwrap_or(0);
+    let right_anchor = right_tokens.first().copied().unwrap_or(0);
+
+    exec.set_sandwich_anchors(left_anchor, right_anchor);
+    let ok = exec.sandwich_generate(middle);
+    if !ok {
+        eprintln!("Sandwich generation failed (no overlapping glow nodes)");
+        std::process::exit(1);
+    }
+    if let Some(output) = exec.get_sandwich_output() {
+        let out_str: String = output.iter().map(|&t| std::char::from_u32(t as u32).unwrap_or('?')).collect();
+        println!("Left anchor:  {}", left);
+        println!("Right anchor: {}", right);
+        println!("Middle tokens: {}", middle);
+        println!("Generated:    {}", out_str);
+    }
+}
+
 fn cmd_serve(model: Option<&std::path::Path>, host: &str, port: u16) {
     let model_path = model.map(|p| p.to_string_lossy().to_string());
+    let grpc_port = port + 1;
     println!("Starting ollasm API server on http://{host}:{port}");
+    println!("gRPC server on {host}:{grpc_port}");
     println!("Model: {}", model_path.as_deref().unwrap_or("(none)"));
     println!("Endpoints:");
     println!("  GET  /health");
     println!("  GET  /v1/models");
     println!("  POST /v1/chat/completions  (set stream=true for SSE)");
-    let config = ollasm_orchestrator::ServerConfig { model_path };
+    println!("  gRPC ollasm.OllasmService at {host}:{grpc_port}");
+    let config = ollasm_orchestrator::ServerConfig { model_path: model_path.clone() };
     let rt = tokio::runtime::Runtime::new().expect("Failed to create runtime");
     rt.block_on(async {
-        ollasm_orchestrator::start_server(config).await;
+        let http_handle = tokio::spawn(async {
+            ollasm_orchestrator::start_server(config).await;
+        });
+        let grpc_addr = format!("{host}:{grpc_port}");
+        let grpc_handle = tokio::spawn(async {
+            if let Err(e) = ollasm_orchestrator::start_grpc_server(model_path, grpc_addr).await {
+                eprintln!("gRPC server error: {e}");
+            }
+        });
+        tokio::select! {
+            _ = http_handle => {},
+            _ = grpc_handle => {},
+        }
     });
 }

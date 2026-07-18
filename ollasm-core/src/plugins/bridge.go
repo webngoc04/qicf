@@ -6,6 +6,8 @@ import "C"
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 )
 
 var globalVerifier *Verifier
@@ -129,9 +131,67 @@ func AddFoundationNode(id C.ulonglong, statement *C.char, category *C.char) C.in
 }
 
 func defaultSources() []string {
+	ddg := os.Getenv("OLLASM_DDG_URL")
+	if ddg == "" {
+		ddg = "https://html.duckduckgo.com/html/?q="
+	}
 	return []string{
 		"https://en.wikipedia.org/w/index.php?search=",
 		"https://www.britannica.com/search?query=",
 		"https://www.khanacademy.org/search?page_search_query=",
+		ddg,
+	}
+}
+
+func apiSourcesFromEnv() []string {
+	var sources []string
+	if key := os.Getenv("OLLASM_GOOGLE_API_KEY"); key != "" {
+		cx := os.Getenv("OLLASM_GOOGLE_CX")
+		if cx == "" {
+			cx = "017576662512468239146"
+		}
+		sources = append(sources, fmt.Sprintf(
+			"https://www.googleapis.com/customsearch/v1?key=%s&cx=%s&q=", key, cx))
+	}
+	if key := os.Getenv("OLLASM_TAVILY_API_KEY"); key != "" {
+		sources = append(sources, fmt.Sprintf(
+			"https://api.tavily.com/search?api_key=%s&query=", key))
+	}
+	if key := os.Getenv("OLLASM_BRAVE_API_KEY"); key != "" {
+		sources = append(sources, fmt.Sprintf(
+			"https://api.search.brave.com/res/v1/web/search?q="))
+	}
+	return sources
+}
+
+func customSourcesFromConfig(path string) []string {
+	if path == "" {
+		path = os.Getenv("OLLASM_SOURCES_CONFIG")
+	}
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var cfg struct {
+		Sources []string `json:"sources"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil
+	}
+	return cfg.Sources
+}
+
+func init() {
+	envSources := apiSourcesFromEnv()
+	customSources := customSourcesFromConfig("")
+	if len(envSources) > 0 || len(customSources) > 0 {
+		allSources := append(defaultSources(), envSources...)
+		allSources = append(allSources, customSources...)
+		if globalVerifier != nil {
+			globalVerifier.SetMaxSources(len(allSources))
+		}
 	}
 }

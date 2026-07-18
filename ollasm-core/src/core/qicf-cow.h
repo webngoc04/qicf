@@ -44,4 +44,8 @@ bool qicf_cow_verify_node(const struct qicf_cow_training_context *tc, uint64_t n
 
 uint32_t qicf_cow_active_snapshot_count(const struct qicf_cow_training_context *tc);
 
+bool qicf_cow_commit_to_disk(struct qicf_cow_training_context *tc, const char *file_path);
+bool qicf_cow_sever_link(struct qicf_cow_training_context *tc, uint64_t node_id);
+bool qicf_cow_density_compact_node(struct qicf_cow_training_context *tc, uint64_t node_id, uint8_t target_bit_width);
+
 #endif

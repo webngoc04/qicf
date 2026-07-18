@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package ollasm;
+
+service OllasmService {
+  rpc ChatCompletion(ChatRequest) returns (stream ChatResponse);
+  rpc TrainStream(TrainRequest) returns (stream TrainEvent);
+  rpc GlowVisualize(GlowRequest) returns (stream GlowEvent);
+}
+
+message ChatRequest {
+  string model = 1;
+  string prompt = 2;
+  uint32 max_tokens = 3;
+  float temperature = 4;
+}
+
+message ChatResponse {
+  string token = 1;
+  uint32 index = 2;
+  bool finished = 3;
+}
+
+message TrainRequest {
+  string model = 1;
+  bytes data = 2;
+  uint32 steps = 3;
+}
+
+message TrainEvent {
+  uint32 step = 1;
+  uint64 snapshots = 2;
+  uint64 committed = 3;
+  string status = 4;
+}
+
+message GlowRequest {
+  string model = 1;
+  bytes query = 2;
+}
+
+message GlowEvent {
+  uint64 node_id = 1;
+  int32 coord_x = 2;
+  int32 coord_y = 3;
+  int32 coord_z = 4;
+  float glow_intensity = 5;
+  string block_name = 6;
+}

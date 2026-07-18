@@ -88,4 +88,12 @@ void qicf_conv_compute_density(
 
 uint8_t qicf_conv_select_bit_width(float density);
 
+struct qicf_conv_projection qicf_conv_project_kmeans(
+    struct qicf_conv_context *ctx,
+    const float *weight_data,
+    uint64_t num_rows,
+    uint64_t num_cols,
+    uint32_t k_clusters,
+    uint32_t max_iterations);
+
 #endif

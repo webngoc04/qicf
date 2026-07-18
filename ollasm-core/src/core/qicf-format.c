@@ -6,20 +6,6 @@
 
 #define QICF_PAD(n, m) (((n) + (m) - 1) & ~((m) - 1))
 
-struct qicf_block_entry {
-    struct qicf_block_info info;
-    uint64_t first_node_id;
-    uint64_t node_count;
-};
-
-struct qicf_index_tree_node {
-    uint64_t is_leaf;
-    uint64_t key_count;
-    uint64_t keys[QICF_INDEX_TREE_ORDER - 1];
-    uint64_t values[QICF_INDEX_TREE_ORDER - 1];
-    uint64_t children[QICF_INDEX_TREE_ORDER];
-};
-
 static void qicf_header_init(struct qicf_header *h) {
     memcpy(h->magic, QICF_MAGIC, 4);
     h->version = QICF_VERSION;

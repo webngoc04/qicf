@@ -62,6 +62,22 @@ int main() {
 
     // Test 4: Build BVH from block AABBs
     printf("Test 4: BVH build\n");
+    struct qicf_context *model_ctx = qicf_init_empty();
+
+    struct qicf_block_info block1;
+    memset(&block1, 0, sizeof(block1));
+    strcpy(block1.name, "attention");
+    block1.min_coord = (struct qicf_coord){-10, -10, -10};
+    block1.max_coord = (struct qicf_coord){10, 10, 10};
+    qicf_add_block(model_ctx, &block1);
+
+    struct qicf_block_info block2;
+    memset(&block2, 0, sizeof(block2));
+    strcpy(block2.name, "ffn");
+    block2.min_coord = (struct qicf_coord){-5, -5, -5};
+    block2.max_coord = (struct qicf_coord){5, 5, 5};
+    qicf_add_block(model_ctx, &block2);
+
     struct qicf_vk_aabb aabbs[2];
     uint64_t block_ids[2] = {0, 1};
     uint64_t node_offsets[2] = {0, 3};
@@ -72,7 +88,7 @@ int main() {
     aabbs[1].min_x = -5.0f;  aabbs[1].min_y = -5.0f;  aabbs[1].min_z = -5.0f;
     aabbs[1].max_x = 5.0f;   aabbs[1].max_y = 5.0f;   aabbs[1].max_z = 5.0f;
 
-    bool bvh_ok = qicf_vk_build_bvh(vk, aabbs, block_ids, node_offsets, node_counts, 2);
+    bool bvh_ok = qicf_vk_build_bvh(vk, model_ctx, aabbs, block_ids, node_offsets, node_counts, 2);
     assert(bvh_ok);
     printf("  BVH built successfully\n");
 
@@ -91,7 +107,7 @@ int main() {
 
     struct qicf_vk_hit hits[2];
     uint64_t num_active = 0;
-    bool ray_ok = qicf_vk_dispatch_rays(vk, rays, 2, hits, &num_active);
+    bool ray_ok = qicf_vk_dispatch_rays(vk, model_ctx, rays, 2, hits, &num_active);
     assert(ray_ok);
     printf("  Rays dispatched, %lu active hits\n", (unsigned long)num_active);
 
@@ -138,6 +154,8 @@ int main() {
     }
 
     // Cleanup
+    qicf_vk_free_model_data_helper(vk, model_ctx);
+    qicf_free(model_ctx);
     qicf_vk_free(vk);
     printf("\n=== ALL QICF VULKAN TESTS PASSED ===\n");
     return 0;
