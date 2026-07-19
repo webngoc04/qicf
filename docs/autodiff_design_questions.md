@@ -26,5 +26,5 @@ We need to resolve the core mathematical and hardware design choices for OLLASM'
 ---
 
 ### 4. Hardware Execution: CPU Vector SIMD vs. Vulkan Shaders
-* **Question**: Should the backpropagation pass be executed on the CPU first (using SIMD vector instructions like AVX-512/AVX2/NEON in `olm_cpu.c`) or directly implemented as Vulkan compute shaders?
-* **Impact**: CPU-first is easier to debug and test for mathematical correctness, while Vulkan-first offers parallel training throughput.
+* **Status**: **Resolved** (Use CPU Vector SIMD instructions like AVX-512, AVX2, NEON, SVE, and RVV in `olm_cpu.c` to perform training calculations, bypassing Vulkan compute shader implementation for backward passes).
+* **Impact**: Backpropagation loops and gradients will be calculated using CPU assembly vector kernels, making debugging mathematically simpler while maintaining high SIMD hardware performance.
