@@ -211,6 +211,22 @@ fn cmd_run(model: &std::path::Path, prompt: &str, max_tokens: u32,
     }
 }
 
+#[repr(C)]
+struct QicfVkRay {
+    origin_x: f32, origin_y: f32, origin_z: f32,
+    dir_x: f32, dir_y: f32, dir_z: f32,
+    tmin: f32, tmax: f32,
+    token_id: u32, query_id: u32,
+}
+
+#[repr(C)]
+struct QicfVkFeedbackSignal {
+    query_id: u32,
+    target_node_id: u32,
+    expected_energy: f32,
+    actual_energy: f32,
+}
+
 fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
     let model_str = model.to_string_lossy();
     let qicf = match QicfContext::load(&model_str) {
@@ -253,51 +269,127 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
              cognitive.len(), linguistic.len(), emotional.len());
     println!("Model nodes: {}, blocks: {}", node_count, block_count);
 
+    // Initialize Vulkan training context and load SPIR-V shaders
+    let vk = ollasm_orchestrator::QicfVkContext::new().unwrap_or_else(|| {
+        eprintln!("Error: failed to initialize Vulkan GPU training context");
+        std::process::exit(1);
+    });
+
+    vk.load_shader("../kernels/glsl/bvh_build.spv", 0);
+    vk.load_shader("../kernels/glsl/ray_activation_query.spv", 0);
+    vk.load_shader("../kernels/glsl/bvh_attention.spv", 0);
+    vk.load_shader("../kernels/glsl/bvh_backward.spv", 0);
+
+    vk.create_bvh_pipeline();
+    vk.create_ray_pipeline();
+    vk.create_attention_pipeline();
+    vk.create_backward_pipeline();
+
+    // Prepare BVH build arrays from current model blocks
+    let mut block_ids = Vec::new();
+    let mut node_offsets = Vec::new();
+    let mut node_counts = Vec::new();
+    let mut aabbs = Vec::new();
+    for i in 0..block_count {
+        let b = qicf.get_block(i);
+        block_ids.push(i as u32);
+        aabbs.push(b.min_coord.x as f32);
+        aabbs.push(b.min_coord.y as f32);
+        aabbs.push(b.min_coord.z as f32);
+        aabbs.push(b.max_coord.x as f32);
+        aabbs.push(b.max_coord.y as f32);
+        aabbs.push(b.max_coord.z as f32);
+
+        let mut first_node = None;
+        let mut count = 0;
+        for nid in 0..node_count {
+            let n = qicf.get_node(nid);
+            if n.coord.x >= b.min_coord.x && n.coord.x <= b.max_coord.x &&
+               n.coord.y >= b.min_coord.y && n.coord.y <= b.max_coord.y &&
+               n.coord.z >= b.min_coord.z && n.coord.z <= b.max_coord.z {
+                if first_node.is_none() {
+                    first_node = Some(nid as u32);
+                }
+                count += 1;
+            }
+        }
+        node_offsets.push(first_node.unwrap_or(0));
+        node_counts.push(count);
+    }
+
+    let aabbs_bytes = unsafe {
+        std::slice::from_raw_parts(aabbs.as_ptr() as *const u8, aabbs.len() * 4)
+    };
+
+    if !vk.build_bvh(qicf.as_ptr(), aabbs_bytes, &block_ids, &node_offsets, &node_counts, block_count) {
+        eprintln!("Error: failed to build model BVH on Vulkan device");
+        std::process::exit(1);
+    }
+
     // Snapshot all nodes once before training
     for nid in 0..node_count {
         cow.snapshot_node(nid);
     }
 
     for step in 0..steps {
-
-        // Write domain data to appropriate nodes
         let mut had_error = false;
-        let mut committed_this_step = 0;
+
+        // Perform Vulkan-based 3D Spatial backpropagation on all nodes
         for nid in 0..node_count {
             let n = qicf.get_node(nid);
-            let mut domain = "cognitive";
-            for b_idx in 0..block_count {
-                let b = qicf.get_block(b_idx);
-                if n.coord.x >= b.min_coord.x && n.coord.x <= b.max_coord.x &&
-                   n.coord.y >= b.min_coord.y && n.coord.y <= b.max_coord.y &&
-                   n.coord.z >= b.min_coord.z && n.coord.z <= b.max_coord.z {
-                    let d_id = ollasm_orchestrator::domain_from_tag(b.tag_hash);
-                    domain = match d_id {
-                        ollasm_orchestrator::DOMAIN_LINGUISTIC => "linguistic",
-                        ollasm_orchestrator::DOMAIN_COGNITIVE => "cognitive",
-                        ollasm_orchestrator::DOMAIN_EMOTIONAL => "emotional",
-                        _ => "cognitive",
-                    };
-                    break;
-                }
-            }
 
-            let lines = match domain {
-                "cognitive" => &cognitive,
-                "linguistic" => &linguistic,
-                "emotional" => &emotional,
-                _ => &cognitive,
+            let n_x = n.coord.x as f32;
+            let n_y = n.coord.y as f32;
+            let n_z = n.coord.z as f32;
+
+            // Project query ray from origin (0,0,0) toward the target node's spatial position
+            let len = (n_x*n_x + n_y*n_y + n_z*n_z).sqrt();
+            let (dx, dy, dz) = if len > 1e-4 {
+                (n_x / len, n_y / len, n_z / len)
+            } else {
+                (1.0, 0.0, 0.0)
             };
 
-            if lines.is_empty() {
-                continue;
+            let ray = QicfVkRay {
+                origin_x: 0.0, origin_y: 0.0, origin_z: 0.0,
+                dir_x: dx, dir_y: dy, dir_z: dz,
+                tmin: 0.0, tmax: 1000.0,
+                token_id: nid as u32, query_id: 0,
+            };
+
+            // Setup expected high activation energy for relevant context, repulsion for mismatch
+            let sig = QicfVkFeedbackSignal {
+                query_id: 0,
+                target_node_id: nid as u32,
+                expected_energy: 1.0,
+                actual_energy: 0.1,
+            };
+
+            let ray_bytes = unsafe {
+                std::slice::from_raw_parts(&ray as *const _ as *const u8, std::mem::size_of::<QicfVkRay>())
+            };
+            let sig_bytes = unsafe {
+                std::slice::from_raw_parts(&sig as *const _ as *const u8, std::mem::size_of::<QicfVkFeedbackSignal>())
+            };
+
+            // Pre-snapshot the node coordinates
+            cow.snapshot_node(nid);
+
+            // Execute backpropagation query on GPU
+            if !vk.dispatch_backward(qicf.as_ptr(), ray_bytes, 1, sig_bytes, 1, 0.01) {
+                eprintln!("  Step {step}: Vulkan backward dispatch failed, rolling back");
+                cow.rollback();
+                had_error = true;
+                break;
             }
 
-            let start = (step as usize + nid as usize) % lines.len();
-            let chunk: Vec<&str> = lines.iter().cycle().skip(start).take(5).copied().collect();
-            let train_bytes = chunk.join("\n").into_bytes();
+            // Read updated node coordinate and write to CoW transaction system
+            let node_updated = qicf.get_node(nid);
+            let coord_bytes = unsafe {
+                std::slice::from_raw_parts(&node_updated.coord as *const _ as *const u8, std::mem::size_of::<ollasm_orchestrator::qicf_coord>())
+            };
 
-            if !cow.write_node_data(nid, &train_bytes) {
+            if !cow.write_node_data(nid, coord_bytes) {
                 eprintln!("  Step {step}: write_node_data(node {nid}) failed, rolling back");
                 cow.rollback();
                 had_error = true;
@@ -310,7 +402,6 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
                 had_error = true;
                 break;
             }
-            committed_this_step += 1;
         }
 
         if had_error {

@@ -14,8 +14,9 @@ fn main() {
         "ollasm-model.c",
     ];
 
-    // Link math library for sampler
+    // Link math library and Vulkan runtime
     println!("cargo:rustc-link-lib=m");
+    println!("cargo:rustc-link-lib=vulkan");
 
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
 

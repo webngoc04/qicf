@@ -113,6 +113,7 @@ mod ffi {
         pub fn qicf_vk_is_ray_query_supported(ctx: *const c_void) -> bool;
         pub fn qicf_vk_load_shader_spv(ctx: *mut c_void, path: *const c_char, stage: i32) -> bool;
         pub fn qicf_vk_create_bvh_build_pipeline(ctx: *mut c_void) -> bool;
+        pub fn qicf_vk_build_bvh(ctx: *mut c_void, model_ctx: *mut c_void, aabbs: *const c_void, block_ids: *const u32, node_offsets: *const u32, node_counts: *const u32, num_blocks: u64) -> bool;
         pub fn qicf_vk_create_ray_query_pipeline(ctx: *mut c_void) -> bool;
         pub fn qicf_vk_create_dequant_pipeline(ctx: *mut c_void, quant_type: i32) -> bool;
         pub fn qicf_vk_create_matmul_pipeline(ctx: *mut c_void) -> bool;
@@ -193,6 +194,10 @@ impl QicfContext {
         let ctx = unsafe { ffi::qicf_init_from_file(cpath.as_ptr()) };
         if ctx.is_null() { Err("Failed to load QICF model".into()) }
         else { Ok(Self { inner: ctx }) }
+    }
+
+    pub fn as_ptr(&self) -> *mut std::ffi::c_void {
+        self.inner
     }
 
     pub fn write_to_file(&self, path: &str) -> bool {
@@ -511,6 +516,20 @@ impl QicfVkContext {
 
     pub fn create_bvh_pipeline(&self) -> bool {
         unsafe { ffi::qicf_vk_create_bvh_build_pipeline(self.inner) }
+    }
+
+    pub fn build_bvh(&self, model_ctx: *mut std::ffi::c_void, aabbs: &[u8], block_ids: &[u32], node_offsets: &[u32], node_counts: &[u32], num_blocks: u64) -> bool {
+        unsafe {
+            ffi::qicf_vk_build_bvh(
+                self.inner,
+                model_ctx,
+                aabbs.as_ptr() as *const _,
+                block_ids.as_ptr(),
+                node_offsets.as_ptr(),
+                node_counts.as_ptr(),
+                num_blocks
+            )
+        }
     }
 
     pub fn create_ray_pipeline(&self) -> bool {
@@ -980,6 +999,8 @@ pub fn domain_name(domain: u32) -> &'static str {
         _ => "unknown",
     }
 }
+
+pub use ffi::{qicf_coord, qicf_node_info, qicf_block_info, olm_type};
 
 #[cfg(test)]
 mod tests {
