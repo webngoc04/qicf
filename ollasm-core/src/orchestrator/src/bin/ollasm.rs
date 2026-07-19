@@ -275,15 +275,62 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
         std::process::exit(1);
     });
 
-    vk.load_shader("../kernels/glsl/bvh_build.spv", 0);
-    vk.load_shader("../kernels/glsl/ray_activation_query.spv", 0);
-    vk.load_shader("../kernels/glsl/bvh_attention.spv", 0);
-    vk.load_shader("../kernels/glsl/bvh_backward.spv", 0);
+    let locate_shader = |name: &str| -> String {
+        let candidates = [
+            format!("ollasm-core/src/kernels/glsl/{}", name),
+            format!("src/kernels/glsl/{}", name),
+            format!("../kernels/glsl/{}", name),
+            format!("./{}", name),
+        ];
+        for path in &candidates {
+            if std::path::Path::new(path).exists() {
+                return path.clone();
+            }
+        }
+        format!("../kernels/glsl/{}", name)
+    };
 
-    vk.create_bvh_pipeline();
-    vk.create_ray_pipeline();
-    vk.create_attention_pipeline();
-    vk.create_backward_pipeline();
+    let sh_build = locate_shader("bvh_build.spv");
+    let sh_ray = locate_shader("ray_activation_query.spv");
+    let sh_att = locate_shader("bvh_attention.spv");
+    let sh_back = locate_shader("bvh_backward.spv");
+
+    println!("Loading Vulkan shaders:\n  bvh_build: {}\n  ray_activation_query: {}\n  bvh_attention: {}\n  bvh_backward: {}",
+             sh_build, sh_ray, sh_att, sh_back);
+
+    if !vk.load_shader(&sh_build, 0) {
+        eprintln!("Error: failed to load bvh_build shader at {}", sh_build);
+        std::process::exit(1);
+    }
+    if !vk.load_shader(&sh_ray, 0) {
+        eprintln!("Error: failed to load ray_activation_query shader at {}", sh_ray);
+        std::process::exit(1);
+    }
+    if !vk.load_shader(&sh_att, 0) {
+        eprintln!("Error: failed to load bvh_attention shader at {}", sh_att);
+        std::process::exit(1);
+    }
+    if !vk.load_shader(&sh_back, 0) {
+        eprintln!("Error: failed to load bvh_backward shader at {}", sh_back);
+        std::process::exit(1);
+    }
+
+    if !vk.create_bvh_pipeline() {
+        eprintln!("Error: failed to create Vulkan BVH pipeline");
+        std::process::exit(1);
+    }
+    if !vk.create_ray_pipeline() {
+        eprintln!("Error: failed to create Vulkan ray pipeline");
+        std::process::exit(1);
+    }
+    if !vk.create_attention_pipeline() {
+        eprintln!("Error: failed to create Vulkan attention pipeline");
+        std::process::exit(1);
+    }
+    if !vk.create_backward_pipeline() {
+        eprintln!("Error: failed to create Vulkan backward pipeline");
+        std::process::exit(1);
+    }
 
     // Prepare BVH build arrays from current model blocks
     let mut block_ids = Vec::new();
@@ -292,7 +339,7 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
     let mut aabbs = Vec::new();
     for i in 0..block_count {
         let b = qicf.get_block(i);
-        block_ids.push(i as u32);
+        block_ids.push(i as u64);
         aabbs.push(b.min_coord.x as f32);
         aabbs.push(b.min_coord.y as f32);
         aabbs.push(b.min_coord.z as f32);
@@ -308,13 +355,18 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
                n.coord.y >= b.min_coord.y && n.coord.y <= b.max_coord.y &&
                n.coord.z >= b.min_coord.z && n.coord.z <= b.max_coord.z {
                 if first_node.is_none() {
-                    first_node = Some(nid as u32);
+                    first_node = Some(nid as u64);
                 }
                 count += 1;
             }
         }
-        node_offsets.push(first_node.unwrap_or(0));
-        node_counts.push(count);
+        node_offsets.push(first_node.unwrap_or(0) as u64);
+        node_counts.push(count as u64);
+    }
+
+    println!("Parsed blocks node mapping:");
+    for i in 0..block_count {
+        println!("  Block {}: node_offset={}, node_count={}", i, node_offsets[i as usize], node_counts[i as usize]);
     }
 
     let aabbs_bytes = unsafe {

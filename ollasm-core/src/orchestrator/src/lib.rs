@@ -113,7 +113,7 @@ mod ffi {
         pub fn qicf_vk_is_ray_query_supported(ctx: *const c_void) -> bool;
         pub fn qicf_vk_load_shader_spv(ctx: *mut c_void, path: *const c_char, stage: i32) -> bool;
         pub fn qicf_vk_create_bvh_build_pipeline(ctx: *mut c_void) -> bool;
-        pub fn qicf_vk_build_bvh(ctx: *mut c_void, model_ctx: *mut c_void, aabbs: *const c_void, block_ids: *const u32, node_offsets: *const u32, node_counts: *const u32, num_blocks: u64) -> bool;
+        pub fn qicf_vk_build_bvh(ctx: *mut c_void, model_ctx: *mut c_void, aabbs: *const c_void, block_ids: *const u64, node_offsets: *const u64, node_counts: *const u64, num_blocks: u64) -> bool;
         pub fn qicf_vk_create_ray_query_pipeline(ctx: *mut c_void) -> bool;
         pub fn qicf_vk_create_dequant_pipeline(ctx: *mut c_void, quant_type: i32) -> bool;
         pub fn qicf_vk_create_matmul_pipeline(ctx: *mut c_void) -> bool;
@@ -518,7 +518,7 @@ impl QicfVkContext {
         unsafe { ffi::qicf_vk_create_bvh_build_pipeline(self.inner) }
     }
 
-    pub fn build_bvh(&self, model_ctx: *mut std::ffi::c_void, aabbs: &[u8], block_ids: &[u32], node_offsets: &[u32], node_counts: &[u32], num_blocks: u64) -> bool {
+    pub fn build_bvh(&self, model_ctx: *mut std::ffi::c_void, aabbs: &[u8], block_ids: &[u64], node_offsets: &[u64], node_counts: &[u64], num_blocks: u64) -> bool {
         unsafe {
             ffi::qicf_vk_build_bvh(
                 self.inner,
