@@ -126,4 +126,14 @@ bool qicf_vk_matmul(struct qicf_vk_context *ctx,
                      const void *b, size_t b_size,
                      void *output, size_t output_size);
 
+bool qicf_vk_create_attention_pipeline(struct qicf_vk_context *ctx);
+
+bool qicf_vk_dispatch_attention(struct qicf_vk_context *ctx,
+                                 struct qicf_context *model_ctx,
+                                 const struct qicf_vk_ray *rays,
+                                 uint64_t num_rays,
+                                 const float *keys, size_t keys_size,
+                                 const float *values, size_t values_size,
+                                 void *outputs, size_t outputs_size);
+
 #endif

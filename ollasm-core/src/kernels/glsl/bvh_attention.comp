@@ -1,0 +1,161 @@
+#version 460 core
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct AABB {
+    vec3 min;
+    vec3 max;
+};
+
+struct ActivationRay {
+    vec3 origin;
+    vec3 direction;
+    float tmin;
+    float tmax;
+    uint  token_id;
+    uint  query_id;
+};
+
+struct BVHNode {
+    AABB  bounds;
+    uint  left_child;
+    uint  right_child;
+    uint  block_id;
+    uint  primitive_count;
+    uint  first_primitive;
+    uint  is_leaf;
+};
+
+struct AttentionResult {
+    uint  query_id;
+    uint  node_id;
+    float score;
+    float val[128]; // Fixed dimensions for target output vector projection
+};
+
+layout(std430, binding = 0) readonly buffer Rays {
+    ActivationRay rays[];
+} ray_buffer;
+
+layout(std430, binding = 1) readonly buffer BVHInput {
+    BVHNode nodes[];
+} bvh_buffer;
+
+layout(std430, binding = 2) readonly buffer KeyTensor {
+    float data[]; // Key weights
+} key_buffer;
+
+layout(std430, binding = 3) readonly buffer ValueTensor {
+    float data[]; // Value weights
+} value_buffer;
+
+layout(std430, binding = 4) buffer Outputs {
+    AttentionResult results[];
+} out_buffer;
+
+layout(push_constant) uniform PushConstants {
+    uint num_rays;
+    uint head_dim;
+    uint num_heads;
+    uint num_kv_heads;
+} params;
+
+bool ray_aabb_intersect(vec3 origin, vec3 dir, AABB box, out float t) {
+    vec3 inv_dir = 1.0 / max(dir, 1e-8);
+    vec3 t0 = (box.min - origin) * inv_dir;
+    vec3 t1 = (box.max - origin) * inv_dir;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float t_enter = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
+    float t_exit = min(min(tmax.x, tmax.y), tmax.z);
+    t = t_enter;
+    return t_exit >= t_enter && t_exit > 0.0;
+}
+
+void main() {
+    uint ray_idx = gl_GlobalInvocationID.x;
+    if (ray_idx >= params.num_rays) return;
+
+    ActivationRay ray = ray_buffer.rays[ray_idx];
+    vec3 origin = ray.origin;
+    vec3 dir = ray.direction;
+
+    // BVH Traversal Stack
+    uint stack[32];
+    uint stack_ptr = 0;
+    float best_t = 1e30;
+    uint hit_node = 0xFFFFFFFF;
+    bool any_hit = false;
+
+    stack[stack_ptr++] = 0;
+
+    while (stack_ptr > 0) {
+        uint node_idx = stack[--stack_ptr];
+        BVHNode node = bvh_buffer.nodes[node_idx];
+
+        float t;
+        if (!ray_aabb_intersect(origin, dir, node.bounds, t))
+            continue;
+
+        if (node.is_leaf > 0) {
+            if (t < best_t) {
+                best_t = t;
+                hit_node = node_idx;
+                any_hit = true;
+            }
+        } else {
+            if (node.right_child < 32) {
+                stack[stack_ptr++] = node.right_child;
+            }
+            if (node.left_child < 32) {
+                stack[stack_ptr++] = node.left_child;
+            }
+        }
+    }
+
+    if (any_hit && hit_node != 0xFFFFFFFF) {
+        uint block_id = bvh_buffer.nodes[hit_node].block_id;
+        uint first_prim = bvh_buffer.nodes[hit_node].first_primitive;
+
+        // Grouped Query Attention Head mapping
+        uint q_head = ray_idx % params.num_heads;
+        uint kv_group_size = params.num_heads / params.num_kv_heads;
+        uint kv_head = q_head / kv_group_size;
+
+        // Perform dot-product attention
+        float score = 0.0;
+        uint key_offset = first_prim * params.head_dim + kv_head * params.head_dim;
+        
+        // Accumulate Q * K^T
+        for (uint d = 0; d < params.head_dim; d++) {
+            float q_val = ray.direction[d % 3]; // Ray dir projects partial query features
+            float k_val = key_buffer.data[key_offset + d];
+            score += q_val * k_val;
+        }
+
+        // Apply scale factor (1.0 / sqrt(head_dim))
+        score *= (1.0 / sqrt(float(params.head_dim)));
+
+        // Output results
+        out_buffer.results[ray_idx].query_id = ray.query_id;
+        out_buffer.results[ray_idx].node_id = first_prim;
+        out_buffer.results[ray_idx].score = score;
+
+        // Multiply attention score by Value vector (V) and write back
+        uint val_offset = first_prim * params.head_dim + kv_head * params.head_dim;
+        for (uint d = 0; d < 128; d++) {
+            float v_val = (d < params.head_dim) ? value_buffer.data[val_offset + d] : 0.0;
+            out_buffer.results[ray_idx].val[d] = score * v_val;
+        }
+    } else {
+        // No node hit, output empty result
+        out_buffer.results[ray_idx].query_id = ray.query_id;
+        out_buffer.results[ray_idx].node_id = 0xFFFFFFFF;
+        out_buffer.results[ray_idx].score = 0.0;
+        for (uint d = 0; d < 128; d++) {
+            out_buffer.results[ray_idx].val[d] = 0.0;
+        }
+    }
+}

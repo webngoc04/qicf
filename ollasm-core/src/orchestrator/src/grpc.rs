@@ -113,16 +113,61 @@ impl OllasmService for OllasmServiceImpl {
             };
 
             let node_count = qicf.total_nodes() as usize;
+            let block_count = qicf.block_count();
             let corpus_text = String::from_utf8_lossy(&req.data).to_string();
-            let lines: Vec<&str> = corpus_text.lines().collect();
+
+            let mut cognitive = Vec::new();
+            let mut linguistic = Vec::new();
+            let mut emotional = Vec::new();
+
+            for line in corpus_text.lines() {
+                if line.starts_with("[Cognitive]") || line.starts_with("[Code-") {
+                    cognitive.push(line);
+                } else if line.starts_with("[Linguistic-") {
+                    linguistic.push(line);
+                } else if line.starts_with("[Emotional]") {
+                    emotional.push(line);
+                }
+            }
+
+            // Snapshot all nodes once before training
+            for nid in 0..node_count as u64 {
+                cow.snapshot_node(nid);
+            }
 
             for step in 0..req.steps {
-                for nid in 0..node_count as u64 {
-                    cow.snapshot_node(nid);
-                }
 
                 let mut had_error = false;
                 for node_id in 0..node_count {
+                    let n = qicf.get_node(node_id as u64);
+                    let mut domain = "cognitive";
+                    for b_idx in 0..block_count {
+                        let b = qicf.get_block(b_idx);
+                        if n.coord.x >= b.min_coord.x && n.coord.x <= b.max_coord.x &&
+                           n.coord.y >= b.min_coord.y && n.coord.y <= b.max_coord.y &&
+                           n.coord.z >= b.min_coord.z && n.coord.z <= b.max_coord.z {
+                            let d_id = crate::domain_from_tag(b.tag_hash);
+                            domain = match d_id {
+                                crate::DOMAIN_LINGUISTIC => "linguistic",
+                                crate::DOMAIN_COGNITIVE => "cognitive",
+                                crate::DOMAIN_EMOTIONAL => "emotional",
+                                _ => "cognitive",
+                            };
+                            break;
+                        }
+                    }
+
+                    let lines = match domain {
+                        "cognitive" => &cognitive,
+                        "linguistic" => &linguistic,
+                        "emotional" => &emotional,
+                        _ => &cognitive,
+                    };
+
+                    if lines.is_empty() {
+                        continue;
+                    }
+
                     let offset = (step as usize + node_id) % lines.len().max(1);
                     let chunk: Vec<&str> = lines.iter()
                         .cycle().skip(offset).take(3).copied().collect();

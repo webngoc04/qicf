@@ -12,7 +12,7 @@ SHADERS = dequant_q4_0.spv matmul_q4_0.spv \
           fused_matmul_dequant_q4_0.spv \
           warp_matmul_q4_0.spv subgroup_softmax.spv \
           bvh_traverse.spv bvh_software_traverse.spv \
-          ray_activation_query.spv bvh_build.spv
+          ray_activation_query.spv bvh_build.spv bvh_attention.spv
 TARGETS = $(SHADERS)
 
 all: $(TARGETS)

@@ -46,6 +46,11 @@ int main() {
     assert(loaded);
     printf("  matmul_q4_0.spv loaded\n");
 
+    loaded = qicf_vk_load_shader_spv(vk, "../kernels/glsl/bvh_attention.spv",
+                                      QICF_VK_SHADER_COMPUTE);
+    assert(loaded);
+    printf("  bvh_attention.spv loaded\n");
+
     // Test 3: Create pipelines
     printf("Test 3: Create compute pipelines\n");
     assert(qicf_vk_create_bvh_build_pipeline(vk));
@@ -59,6 +64,9 @@ int main() {
 
     assert(qicf_vk_create_matmul_pipeline(vk));
     printf("  MatMul pipeline OK\n");
+
+    assert(qicf_vk_create_attention_pipeline(vk));
+    printf("  Attention pipeline OK\n");
 
     // Test 4: Build BVH from block AABBs
     printf("Test 4: BVH build\n");
@@ -153,6 +161,33 @@ int main() {
         printf("  MatMul executed\n");
     } else {
         printf("  MatMul skipped\n");
+    }
+
+    // Test 8: Attention Query Dispatch
+    printf("Test 8: Attention query dispatch\n");
+    float keys[128 * 5];
+    float values[128 * 5];
+    for (int i = 0; i < 128 * 5; i++) {
+        keys[i] = 0.1f * (float)(i % 10);
+        values[i] = 0.05f * (float)(i % 10);
+    }
+    struct {
+        uint32_t query_id;
+        uint32_t node_id;
+        float score;
+        float val[128];
+    } attention_outputs[2];
+    memset(attention_outputs, 0, sizeof(attention_outputs));
+
+    bool attn_ok = qicf_vk_dispatch_attention(vk, model_ctx, rays, 2,
+                                               keys, sizeof(keys),
+                                               values, sizeof(values),
+                                               attention_outputs, sizeof(attention_outputs));
+    if (attn_ok) {
+        printf("  Attention dispatch executed successfully\n");
+        printf("  Ray 0 hit node %u, score %f\n", attention_outputs[0].node_id, attention_outputs[0].score);
+    } else {
+        printf("  Attention dispatch skipped or failed\n");
     }
 
     // Cleanup

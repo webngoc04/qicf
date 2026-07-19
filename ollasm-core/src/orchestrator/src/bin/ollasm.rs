@@ -245,30 +245,44 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
     }
 
     let node_count = qicf.total_nodes();
+    let block_count = qicf.block_count();
     println!("Training: model={}, data={}, steps={steps}",
              model.display(), data.display());
     println!("Corpus: {} lines (Cognitive: {}, Linguistic: {}, Emotional: {})",
              cognitive.len() + linguistic.len() + emotional.len(),
              cognitive.len(), linguistic.len(), emotional.len());
-    println!("Model nodes: {}", node_count);
+    println!("Model nodes: {}, blocks: {}", node_count, block_count);
 
-    // Map domains to nodes (round-robin by default)
-    let node_domain: Vec<&str> = if node_count >= 3 {
-        vec!["cognitive", "linguistic", "emotional"]
-    } else {
-        vec!["all"]
-    };
+    // Snapshot all nodes once before training
+    for nid in 0..node_count {
+        cow.snapshot_node(nid);
+    }
 
     for step in 0..steps {
-        // Snapshot all nodes
-        for nid in 0..node_count {
-            cow.snapshot_node(nid);
-        }
 
         // Write domain data to appropriate nodes
         let mut had_error = false;
-        for (node_id, domain) in node_domain.iter().enumerate() {
-            let lines = match *domain {
+        let mut committed_this_step = 0;
+        for nid in 0..node_count {
+            let n = qicf.get_node(nid);
+            let mut domain = "cognitive";
+            for b_idx in 0..block_count {
+                let b = qicf.get_block(b_idx);
+                if n.coord.x >= b.min_coord.x && n.coord.x <= b.max_coord.x &&
+                   n.coord.y >= b.min_coord.y && n.coord.y <= b.max_coord.y &&
+                   n.coord.z >= b.min_coord.z && n.coord.z <= b.max_coord.z {
+                    let d_id = ollasm_orchestrator::domain_from_tag(b.tag_hash);
+                    domain = match d_id {
+                        ollasm_orchestrator::DOMAIN_LINGUISTIC => "linguistic",
+                        ollasm_orchestrator::DOMAIN_COGNITIVE => "cognitive",
+                        ollasm_orchestrator::DOMAIN_EMOTIONAL => "emotional",
+                        _ => "cognitive",
+                    };
+                    break;
+                }
+            }
+
+            let lines = match domain {
                 "cognitive" => &cognitive,
                 "linguistic" => &linguistic,
                 "emotional" => &emotional,
@@ -279,23 +293,24 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
                 continue;
             }
 
-            let start = (step as usize) % lines.len();
+            let start = (step as usize + nid as usize) % lines.len();
             let chunk: Vec<&str> = lines.iter().cycle().skip(start).take(5).copied().collect();
             let train_bytes = chunk.join("\n").into_bytes();
 
-            if !cow.write_node_data(node_id as u64, &train_bytes) {
-                eprintln!("  Step {step}: write_node_data(node {node_id}) failed, rolling back");
+            if !cow.write_node_data(nid, &train_bytes) {
+                eprintln!("  Step {step}: write_node_data(node {nid}) failed, rolling back");
                 cow.rollback();
                 had_error = true;
                 break;
             }
 
-            if !cow.verify_node(node_id as u64) {
-                eprintln!("  Step {step}: verification(node {node_id}) failed, rolling back");
+            if !cow.verify_node(nid) {
+                eprintln!("  Step {step}: verification(node {nid}) failed, rolling back");
                 cow.rollback();
                 had_error = true;
                 break;
             }
+            committed_this_step += 1;
         }
 
         if had_error {
@@ -304,7 +319,7 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
 
         if (step + 1) % 10 == 0 || step == steps - 1 {
             let snap_count = cow.active_snapshot_count();
-            let committed_est = (step as u64 + 1) * node_domain.len() as u64;
+            let committed_est = cow.committed_count();
             println!("  Step {}/{}: snapshots={}, committed={}",
                      step + 1, steps, snap_count, committed_est);
         }
