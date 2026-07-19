@@ -632,21 +632,34 @@ static char *olm_read_string(struct olm_reader *r) {
     return s;
 }
 
+const void *olm_get_tensor_data(const struct olm_context *ctx, int64_t tensor_id) {
+    if (!ctx || tensor_id < 0 || tensor_id >= ctx->n_tensors) return NULL;
+    if (!ctx->data) return NULL;
+    return (const uint8_t *)ctx->data + ctx->tensors[tensor_id].offset;
+}
+
 struct olm_context *olm_init_from_buffer(const void *data, size_t size, struct olm_init_params params) {
     struct olm_context *ctx = olm_init_context();
     struct olm_reader r = { .data = data, .size = size, .offset = 0 };
 
     char magic[5] = {0};
     memcpy(magic, r.data + r.offset, 4); r.offset += 4;
-    if (memcmp(magic, "OLLM", 4) != 0 && memcmp(magic, "OLM2", 4) != 0) {
+    if (memcmp(magic, "OLLM", 4) != 0 && memcmp(magic, "OLM2", 4) != 0 &&
+        memcmp(magic, "GGUF", 4) != 0) {
         free(ctx);
         return NULL;
     }
     ctx->version = olm_read_u32(&r);
-    ctx->n_tensors = olm_read_i64(&r);
-    ctx->n_kv = olm_read_i64(&r);
-    ctx->alignment = olm_read_u32(&r);
-    r.offset += 16; // reserved
+    if (memcmp(magic, "GGUF", 4) == 0) {
+        ctx->n_tensors = (int64_t)olm_read_u64(&r);
+        ctx->n_kv = (int64_t)olm_read_u64(&r);
+        ctx->alignment = 32;
+    } else {
+        ctx->n_tensors = olm_read_i64(&r);
+        ctx->n_kv = olm_read_i64(&r);
+        ctx->alignment = olm_read_u32(&r);
+        r.offset += 16;
+    }
 
     // Read KV pairs
     ctx->kv = calloc(ctx->n_kv, sizeof(struct olm_kv));
@@ -700,7 +713,31 @@ struct olm_context *olm_init_from_buffer(const void *data, size_t size, struct o
         ctx->tensors[i].n_dims = olm_read_u32(&r);
         for (uint32_t d = 0; d < ctx->tensors[i].n_dims; d++)
             ctx->tensors[i].ne[d] = olm_read_i64(&r);
-        ctx->tensors[i].type = (enum olm_type)olm_read_i32(&r);
+        int32_t file_type = olm_read_i32(&r);
+        if (memcmp(magic, "GGUF", 4) == 0) {
+            static const int ggml_to_ollasm[] = {
+                /*  0 F32   */ 0,  /*  1 F16   */ 1,  /*  2 Q4_0  */ 3,
+                /*  3 Q4_1  */ 4,  /*  4 -     */ -1, /*  5 -     */ -1,
+                /*  6 Q8_0  */ 7,  /*  7 Q8_1  */ 8,  /*  8 -     */ -1,
+                /*  9 -     */ -1, /* 10 Q2_K  */ 9,  /* 11 Q3_K  */ 10,
+                /* 12 Q4_K  */ 11, /* 13 Q5_K  */ 12, /* 14 Q6_K  */ 13,
+                /* 15 Q8_K  */ 14, /* 16 IQ2_XXS*/ 15, /* 17 IQ2_XS*/ 16,
+                /* 18 IQ3_XXS*/ 18, /* 19 IQ1_S*/ 19, /* 20 IQ4_NL*/ 21,
+                /* 21 IQ3_S */ 23, /* 22 IQ2_S*/ 17, /* 23 IQ4_XS*/ 22,
+                /* 24 I8    */ -1, /* 25 I16   */ -1, /* 26 I32   */ -1,
+                /* 27 I64   */ -1, /* 28 F64   */ -1, /* 29 IQ1_M */ 20,
+                /* 30 BF16  */ 2,
+            };
+            if (file_type >= 0 && file_type < (int)(sizeof(ggml_to_ollasm)/sizeof(ggml_to_ollasm[0]))) {
+                int mapped = ggml_to_ollasm[file_type];
+                if (mapped >= 0) ctx->tensors[i].type = (enum olm_type)mapped;
+                else ctx->tensors[i].type = OLM_TYPE_F32;
+            } else {
+                ctx->tensors[i].type = OLM_TYPE_F32;
+            }
+        } else {
+            ctx->tensors[i].type = (enum olm_type)file_type;
+        }
         ctx->tensors[i].offset = olm_read_u64(&r);
     }
 

@@ -112,24 +112,46 @@ impl OllasmService for OllasmServiceImpl {
                 }
             };
 
+            let node_count = qicf.total_nodes() as usize;
+            let corpus_text = String::from_utf8_lossy(&req.data).to_string();
+            let lines: Vec<&str> = corpus_text.lines().collect();
+
             for step in 0..req.steps {
-                let ncnt = qicf.total_nodes();
-                for nid in 0..ncnt {
+                for nid in 0..node_count as u64 {
                     cow.snapshot_node(nid);
                 }
-                if !cow.write_node_data(0, &req.data) {
-                    cow.rollback();
-                    let _ = tx.send(Ok(TrainEvent {
-                        step, snapshots: 0, committed: 0, status: "rollback".into(),
-                    })).await;
-                    break;
+
+                let mut had_error = false;
+                for node_id in 0..node_count {
+                    let offset = (step as usize + node_id) % lines.len().max(1);
+                    let chunk: Vec<&str> = lines.iter()
+                        .cycle().skip(offset).take(3).copied().collect();
+                    if chunk.is_empty() { continue; }
+                    let train_bytes = chunk.join("\n").into_bytes();
+
+                    if !cow.write_node_data(node_id as u64, &train_bytes) {
+                        cow.rollback();
+                        let _ = tx.send(Ok(TrainEvent {
+                            step, snapshots: 0, committed: 0, status: "rollback".into(),
+                        })).await;
+                        had_error = true;
+                        break;
+                    }
+                    if !cow.verify_node(node_id as u64) {
+                        cow.rollback();
+                        let _ = tx.send(Ok(TrainEvent {
+                            step, snapshots: 0, committed: 0, status: "verify_failed".into(),
+                        })).await;
+                        had_error = true;
+                        break;
+                    }
                 }
-                if !cow.commit() { break; }
+                if had_error { break; }
 
                 let event = TrainEvent {
                     step: step + 1,
                     snapshots: cow.active_snapshot_count() as u64,
-                    committed: cow.active_snapshot_count() as u64,
+                    committed: cow.committed_count(),
                     status: "ok".into(),
                 };
                 if tx.send(Ok(event)).await.is_err() { break; }

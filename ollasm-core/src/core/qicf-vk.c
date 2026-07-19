@@ -323,7 +323,6 @@ static bool qicf_vk_create_buffer(struct qicf_vk_context *ctx, size_t size,
 
     if (props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
         VkResult map_res = vkMapMemory(ctx->device, out->mem, 0, VK_WHOLE_SIZE, 0, &out->mapped);
-        printf("DEBUG: vkMapMemory: res=%d, mapped=%p, size=%zu\n", map_res, out->mapped, size);
         if (map_res != VK_SUCCESS) {
             vkDestroyBuffer(ctx->device, out->buf, NULL);
             vkFreeMemory(ctx->device, out->mem, NULL);
@@ -666,13 +665,11 @@ static bool qicf_vk_one_shot_compute(struct qicf_vk_context *ctx,
     vkResetFences(ctx->device, 1, &ctx->fence);
     VkResult res = vkQueueSubmit(ctx->queue, 1, &si, ctx->fence);
     if (res != VK_SUCCESS) {
-        printf("DEBUG: vkQueueSubmit failed: %d\n", res);
         return false;
     }
 
     VkResult wait_res = vkWaitForFences(ctx->device, 1, &ctx->fence, VK_TRUE, UINT64_MAX);
     if (wait_res != VK_SUCCESS) {
-        printf("DEBUG: vkWaitForFences failed: %d\n", wait_res);
         return false;
     }
     return true;
@@ -871,11 +868,11 @@ bool qicf_vk_dispatch_rays(struct qicf_vk_context *ctx,
                             struct qicf_vk_hit *hits,
                             uint64_t *out_num_active)
 {
-    if (!ctx->ray_pipeline.valid) { printf("DEBUG: ray_pipeline invalid\n"); return false; }
-    if (num_rays == 0 || num_rays > QICF_VK_MAX_RAYS) { printf("DEBUG: invalid num_rays\n"); return false; }
+    if (!ctx->ray_pipeline.valid) { return false; }
+    if (num_rays == 0 || num_rays > QICF_VK_MAX_RAYS) { return false; }
 
     struct qicf_vk_model_data *md = model_ctx ? model_ctx->backend_data : NULL;
-    if (!md || !md->valid) { printf("DEBUG: md null or invalid\n"); return false; }
+    if (!md || !md->valid) { return false; }
 
     // Ray structure aligned to std430 layout
     struct {
@@ -948,9 +945,6 @@ bool qicf_vk_dispatch_rays(struct qicf_vk_context *ctx,
         ctx->buffers[slot_hits].buf,
         md->nodemap_buffer.buf,
     };
-
-    printf("DEBUG bufs: rays=%p, blocks=%p, hits=%p, nodemap=%p\n",
-           (void*)bufs[0], (void*)bufs[1], (void*)bufs[2], (void*)bufs[3]);
 
     VkDescriptorSetLayoutBinding bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},

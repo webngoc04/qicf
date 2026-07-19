@@ -130,4 +130,8 @@ size_t olm_block_size(enum olm_type type);
 int64_t olm_type_nelements(enum olm_type type);
 const char *olm_type_name(enum olm_type type);
 
+// Low-level accessors for model loading
+size_t olm_get_data_offset(const struct olm_context *ctx);
+const void *olm_get_tensor_data(const struct olm_context *ctx, int64_t tensor_id);
+
 #endif

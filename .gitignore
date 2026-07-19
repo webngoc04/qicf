@@ -11,6 +11,8 @@ test_qicf
 test_qicf_vk
 test_quants
 test_tensor
+test_inspect
+
 
 # Rust build
 ollasm-core/src/orchestrator/target/
@@ -22,3 +24,10 @@ ollasm-core/src/kernels/glsl/*.spv
 # OS
 .DS_Store
 Thumbs.db
+
+# Large model weights and data files
+*.gguf
+*.qicf
+*.bak
+multilingual_corpus.txt
+

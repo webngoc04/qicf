@@ -218,8 +218,8 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
         Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
     };
 
-    // Read training data file
-    let train_data = match std::fs::read(data) {
+    // Read training data file as text
+    let corpus_text = match std::fs::read_to_string(data) {
         Ok(d) => d,
         Err(e) => { eprintln!("Error reading {}: {e}", data.display()); std::process::exit(1); }
     };
@@ -229,52 +229,99 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
         None => { eprintln!("Error: failed to init CoW training context"); std::process::exit(1); }
     };
 
+    // Parse corpus lines by domain
+    let mut cognitive = Vec::new();
+    let mut linguistic = Vec::new();
+    let mut emotional = Vec::new();
+
+    for line in corpus_text.lines() {
+        if line.starts_with("[Cognitive]") || line.starts_with("[Code-") {
+            cognitive.push(line);
+        } else if line.starts_with("[Linguistic-") {
+            linguistic.push(line);
+        } else if line.starts_with("[Emotional]") {
+            emotional.push(line);
+        }
+    }
+
+    let node_count = qicf.total_nodes();
     println!("Training: model={}, data={}, steps={steps}",
              model.display(), data.display());
-    println!("Training data: {} bytes", train_data.len());
-    println!("Model nodes: {}", qicf.total_nodes());
+    println!("Corpus: {} lines (Cognitive: {}, Linguistic: {}, Emotional: {})",
+             cognitive.len() + linguistic.len() + emotional.len(),
+             cognitive.len(), linguistic.len(), emotional.len());
+    println!("Model nodes: {}", node_count);
+
+    // Map domains to nodes (round-robin by default)
+    let node_domain: Vec<&str> = if node_count >= 3 {
+        vec!["cognitive", "linguistic", "emotional"]
+    } else {
+        vec!["all"]
+    };
 
     for step in 0..steps {
-        // Snapshot all nodes before modification
-        let ncnt = qicf.total_nodes();
-        for nid in 0..ncnt {
+        // Snapshot all nodes
+        for nid in 0..node_count {
             cow.snapshot_node(nid);
         }
 
-        // Write training data to node 0
-        if !cow.write_node_data(0, &train_data) {
-            eprintln!("  Step {step}: write_node_data failed, rolling back");
-            cow.rollback();
-            break;
+        // Write domain data to appropriate nodes
+        let mut had_error = false;
+        for (node_id, domain) in node_domain.iter().enumerate() {
+            let lines = match *domain {
+                "cognitive" => &cognitive,
+                "linguistic" => &linguistic,
+                "emotional" => &emotional,
+                _ => &cognitive,
+            };
+
+            if lines.is_empty() {
+                continue;
+            }
+
+            let start = (step as usize) % lines.len();
+            let chunk: Vec<&str> = lines.iter().cycle().skip(start).take(5).copied().collect();
+            let train_bytes = chunk.join("\n").into_bytes();
+
+            if !cow.write_node_data(node_id as u64, &train_bytes) {
+                eprintln!("  Step {step}: write_node_data(node {node_id}) failed, rolling back");
+                cow.rollback();
+                had_error = true;
+                break;
+            }
+
+            if !cow.verify_node(node_id as u64) {
+                eprintln!("  Step {step}: verification(node {node_id}) failed, rolling back");
+                cow.rollback();
+                had_error = true;
+                break;
+            }
         }
 
-        // Verify integrity
-        if !cow.verify_node(0) {
-            eprintln!("  Step {step}: verification failed, rolling back");
-            cow.rollback();
-            break;
-        }
-
-        // Commit
-        if !cow.commit() {
-            eprintln!("  Step {step}: commit failed");
+        if had_error {
             break;
         }
 
         if (step + 1) % 10 == 0 || step == steps - 1 {
+            let snap_count = cow.active_snapshot_count();
+            let committed_est = (step as u64 + 1) * node_domain.len() as u64;
             println!("  Step {}/{}: snapshots={}, committed={}",
-                     step + 1, steps,
-                     cow.active_snapshot_count(),
-                     cow.active_snapshot_count());
+                     step + 1, steps, snap_count, committed_est);
         }
     }
 
+    // Persist changes to disk via CoW atomic append
     println!("Training complete ({} steps)", steps);
-    if qicf.write_to_file(&model_str) {
-        println!("Model saved successfully to {}", model.display());
+    if cow.commit_to_disk(&model_str) {
+        println!("Model saved via CoW atomic commit to {}", model.display());
     } else {
-        eprintln!("Error: failed to save model to {}", model.display());
-        std::process::exit(1);
+        eprintln!("CoW commit_to_disk failed, falling back to full file write...");
+        if qicf.write_to_file(&model_str) {
+            println!("Model saved successfully via full write to {}", model.display());
+        } else {
+            eprintln!("Error: failed to save model to {}", model.display());
+            std::process::exit(1);
+        }
     }
 }
 

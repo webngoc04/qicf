@@ -170,6 +170,11 @@ uint32_t qicf_cow_active_snapshot_count(const struct qicf_cow_training_context *
     return count;
 }
 
+uint64_t qicf_cow_committed_count(const struct qicf_cow_training_context *tc) {
+    if (!tc) return 0;
+    return tc->num_committed;
+}
+
 bool qicf_cow_commit_to_disk(struct qicf_cow_training_context *tc, const char *file_path) {
     if (!tc || !tc->ctx || !file_path) return false;
 

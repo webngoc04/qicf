@@ -43,6 +43,7 @@ bool qicf_cow_rollback(struct qicf_cow_training_context *tc);
 bool qicf_cow_verify_node(const struct qicf_cow_training_context *tc, uint64_t node_id);
 
 uint32_t qicf_cow_active_snapshot_count(const struct qicf_cow_training_context *tc);
+uint64_t qicf_cow_committed_count(const struct qicf_cow_training_context *tc);
 
 bool qicf_cow_commit_to_disk(struct qicf_cow_training_context *tc, const char *file_path);
 bool qicf_cow_sever_link(struct qicf_cow_training_context *tc, uint64_t node_id);

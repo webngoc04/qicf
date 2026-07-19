@@ -63,6 +63,7 @@ mod ffi {
         pub fn olm_init_empty() -> *mut c_void;
         pub fn olm_init_from_file(fname: *const c_char, params: *const c_void) -> *mut c_void;
         pub fn olm_free(ctx: *mut c_void);
+
         pub fn olm_type_name(type_: olm_type) -> *const c_char;
         pub fn olm_type_size(type_: olm_type) -> usize;
         pub fn olm_type_nelements(type_: olm_type) -> i64;
@@ -127,6 +128,8 @@ mod ffi {
         pub fn qicf_cow_rollback(tc: *mut c_void) -> bool;
         pub fn qicf_cow_verify_node(tc: *const c_void, node_id: u64) -> bool;
         pub fn qicf_cow_active_snapshot_count(tc: *const c_void) -> u32;
+        pub fn qicf_cow_committed_count(tc: *const c_void) -> u64;
+        pub fn qicf_cow_commit_to_disk(tc: *mut c_void, path: *const c_char) -> bool;
 
         pub fn qicf_exec_vram_record_activation(ctx: *mut c_void, node_id: u64, magnitude: c_float);
         pub fn qicf_exec_vram_prune_low_importance(ctx: *mut c_void, threshold: c_float);
@@ -138,6 +141,11 @@ mod ffi {
 
         pub fn ollasm_bench_cpu() -> BenchResult;
         pub fn ollasm_bench_memory() -> BenchResult;
+
+        // New model inference API
+        pub fn olm_model_load(path: *const c_char) -> *mut c_void;
+        pub fn olm_model_free(m: *mut c_void);
+        pub fn olm_model_eval(m: *mut c_void, tokens: *const i32, n_tokens: i32, n_past: i32, logits: *mut f32) -> i32;
     }
 
     #[repr(C)]
@@ -434,10 +442,45 @@ impl QicfCowTrainingContext {
     pub fn active_snapshot_count(&self) -> u32 {
         unsafe { ffi::qicf_cow_active_snapshot_count(self.inner as *const _) }
     }
+
+    pub fn committed_count(&self) -> u64 {
+        unsafe { ffi::qicf_cow_committed_count(self.inner as *const _) }
+    }
+
+    pub fn commit_to_disk(&self, path: &str) -> bool {
+        let cpath = std::ffi::CString::new(path).unwrap_or_default();
+        unsafe { ffi::qicf_cow_commit_to_disk(self.inner, cpath.as_ptr()) }
+    }
 }
 
 impl Drop for QicfCowTrainingContext {
     fn drop(&mut self) { unsafe { ffi::qicf_cow_free(self.inner); } }
+}
+
+pub struct Model {
+    inner: *mut std::ffi::c_void,
+}
+
+unsafe impl Send for Model {}
+unsafe impl Sync for Model {}
+
+impl Model {
+    pub fn load(path: &str) -> Option<Self> {
+        let cpath = std::ffi::CString::new(path).ok()?;
+        let m = unsafe { ffi::olm_model_load(cpath.as_ptr()) };
+        if m.is_null() { None }
+        else { Some(Self { inner: m }) }
+    }
+
+    pub fn eval(&self, tokens: &[i32], n_past: i32, logits: &mut [f32]) -> i32 {
+        unsafe {
+            ffi::olm_model_eval(self.inner, tokens.as_ptr(), tokens.len() as i32, n_past, logits.as_mut_ptr())
+        }
+    }
+}
+
+impl Drop for Model {
+    fn drop(&mut self) { unsafe { ffi::olm_model_free(self.inner); } }
 }
 
 pub struct QicfVkContext {

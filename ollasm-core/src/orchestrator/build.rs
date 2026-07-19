@@ -11,6 +11,7 @@ fn main() {
         "ollasm-bench.c",
         "ollasm-vocab.c", "ollasm-sampler.c",
         "ollasm-grammar.c", "ollasm-batch.c",
+        "ollasm-model.c",
     ];
 
     // Link math library for sampler

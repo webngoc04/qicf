@@ -56,6 +56,10 @@ void dequantize_row_iq4_nl(const olm_block_iq4_nl *x, float *y, int64_t k);
 void dequantize_row_iq4_xs(const olm_block_iq4_xs *x, float *y, int64_t k);
 void dequantize_row_iq3_s(const olm_block_iq3_s *x, float *y, int64_t k);
 
+// Generic dispatcher: dequantize any supported type to float
+// n_elems = total number of float elements to produce (product of dimensions)
+void dequantize_row(enum olm_type type, const void *x, float *y, int64_t n_elems);
+
 // Dot product: quantized * quantized -> float (for matrix multiplication)
 float ggml_vec_dot_q4_0_q8_0(int n, float *s, const olm_block_q4_0 *x, const olm_block_q8_0 *y);
 float ggml_vec_dot_q4_1_q8_1(int n, float *s, const olm_block_q4_1 *x, const olm_block_q8_1 *y);

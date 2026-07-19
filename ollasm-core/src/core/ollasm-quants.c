@@ -5,6 +5,7 @@
 #include <float.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -619,11 +620,11 @@ void dequantize_row_q6_K(const olm_block_q6_K *x, float *y, int64_t k) {
     for (int i = 0; i < nb; i++) {
         const float d = OLM_FP16_TO_FP32(x[i].d);
         for (int j = 0; j < OLM_QK_K; ++j) {
-            int abs_q = (x[i].ql[j/2] >> (4*(j%2))) & 0xF;
-            int hi = (x[i].qh[j/4] >> (2*(j%4))) & 3;
-            int sign = (hi >> 1) & 1;
-            abs_q |= (hi & 1) << 4;
-            y[i*OLM_QK_K + j] = d * (sign ? -abs_q : abs_q);
+            int ql = (x[i].ql[j/2] >> (4*(j%2))) & 0xF;
+            int qh = (x[i].qh[j/4] >> (2*(j%4))) & 0x3;
+            int q = (ql | (qh << 4)) & 0x3F;
+            if (q >= 32) q -= 64;
+            y[i*OLM_QK_K + j] = d * q;
         }
     }
 }
@@ -739,4 +740,23 @@ float ggml_vec_dot_q4_1_q8_1(int n, float *s, const olm_block_q4_1 *x, const olm
     (void)s;
     assert(n % OLM_QK4_1 == 0);
     return vec_dot_q4_1_q8_1(x, y, n / OLM_QK4_1);
+}
+
+void dequantize_row(enum olm_type type, const void *x, float *y, int64_t n_elems) {
+    switch (type) {
+        case OLM_TYPE_F32:  memcpy(y, x, n_elems * sizeof(float)); break;
+        case OLM_TYPE_F16:  { const uint16_t *f16 = x; for (int64_t i = 0; i < n_elems; i++) y[i] = OLM_FP16_TO_FP32(f16[i]); } break;
+        case OLM_TYPE_Q4_0: dequantize_row_q4_0(x, y, n_elems); break;
+        case OLM_TYPE_Q4_1: dequantize_row_q4_1(x, y, n_elems); break;
+        case OLM_TYPE_Q5_0: dequantize_row_q5_0(x, y, n_elems); break;
+        case OLM_TYPE_Q5_1: dequantize_row_q5_1(x, y, n_elems); break;
+        case OLM_TYPE_Q8_0: dequantize_row_q8_0(x, y, n_elems); break;
+        case OLM_TYPE_Q2_K: dequantize_row_q2_K(x, y, n_elems); break;
+        case OLM_TYPE_Q3_K: dequantize_row_q3_K(x, y, n_elems); break;
+        case OLM_TYPE_Q4_K: dequantize_row_q4_K(x, y, n_elems); break;
+        case OLM_TYPE_Q5_K: dequantize_row_q5_K(x, y, n_elems); break;
+        case OLM_TYPE_Q6_K: dequantize_row_q6_K(x, y, n_elems); break;
+        case OLM_TYPE_Q8_K: dequantize_row_q8_K(x, y, n_elems); break;
+        default: fprintf(stderr, "dequantize_row: unsupported type %d\n", type); break;
+    }
 }
