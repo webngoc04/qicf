@@ -34,42 +34,46 @@ def prepare_multilingual_corpus():
     print("Preparing real multilingual corpus from Hugging Face APIs and local code...")
     texts = []
     
-    # 1. Fetch Cognitive data from FineWeb-Edu
-    try:
-        url = "https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset=0&length=15"
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            data = json.loads(r.read().decode())
-            for row in data['rows']:
-                texts.append(f"[Cognitive] {row['row']['text'][:1000]}")
-        print("  Loaded 15 articles from HuggingFaceFW/fineweb-edu.")
-    except Exception as e:
-        print(f"  Warning: failed to fetch FineWeb-Edu: {e}")
-        
-    # 2. Fetch Linguistic data from Wikipedia (French & Spanish)
-    for lang in ["fr", "es"]:
+    # 1. Fetch Cognitive data from FineWeb-Edu (Paginated)
+    for offset in [0, 100]:
         try:
-            url = f"https://datasets-server.huggingface.co/rows?dataset=wikimedia/wikipedia&config=20231101.{lang}&split=train&offset=0&length=10"
+            url = f"https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset={offset}&length=100"
             req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=10) as r:
-                data = json.loads(r.read().decode())
+            with urllib.request.urlopen(req, timeout=15) as r:
+                data = json.loads(r.read().decode('utf-8', errors='replace'))
                 for row in data['rows']:
-                    texts.append(f"[Linguistic-{lang.upper()}] {row['row']['text'][:1000]}")
-            print(f"  Loaded 10 articles from wikimedia/wikipedia ({lang}).")
+                    texts.append(f"[Cognitive] {row['row']['text']}")
+            print(f"  Loaded FineWeb-Edu (offset={offset}, 100 articles).")
+        except Exception as e:
+            print(f"  Warning: failed to fetch FineWeb-Edu (offset={offset}): {e}")
+            break
+        
+    # 2. Fetch Linguistic data from Wikipedia (English, French, Spanish, Vietnamese)
+    for lang in ["en", "fr", "es", "vi"]:
+        try:
+            url = f"https://datasets-server.huggingface.co/rows?dataset=wikimedia/wikipedia&config=20231101.{lang}&split=train&offset=0&length=50"
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                data = json.loads(r.read().decode('utf-8', errors='replace'))
+                for row in data['rows']:
+                    texts.append(f"[Linguistic-{lang.upper()}] {row['row']['text']}")
+            print(f"  Loaded 50 articles from wikimedia/wikipedia ({lang}).")
         except Exception as e:
             print(f"  Warning: failed to fetch Wikipedia ({lang}): {e}")
 
-    # 3. Fetch Emotional data from OpenAssistant
-    try:
-        url = "https://datasets-server.huggingface.co/rows?dataset=OpenAssistant/oasst1&config=default&split=train&offset=0&length=15"
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            data = json.loads(r.read().decode())
-            for row in data['rows']:
-                texts.append(f"[Emotional] {row['row']['text'][:1000]}")
-        print("  Loaded 15 chat dialogues from OpenAssistant/oasst1.")
-    except Exception as e:
-        print(f"  Warning: failed to fetch OpenAssistant: {e}")
+    # 3. Fetch Emotional data from OpenAssistant (Paginated)
+    for offset in [0, 100]:
+        try:
+            url = f"https://datasets-server.huggingface.co/rows?dataset=OpenAssistant/oasst1&config=default&split=train&offset={offset}&length=100"
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                data = json.loads(r.read().decode('utf-8', errors='replace'))
+                for row in data['rows']:
+                    texts.append(f"[Emotional] {row['row']['text']}")
+            print(f"  Loaded OpenAssistant/oasst1 (offset={offset}, 100 chat dialogues).")
+        except Exception as e:
+            print(f"  Warning: failed to fetch OpenAssistant (offset={offset}): {e}")
+            break
 
     # 4. Fetch Code logic from local project files (C, Rust, Go)
     code_count = 0
@@ -77,17 +81,13 @@ def prepare_multilingual_corpus():
         for file in files:
             if file.endswith((".c", ".rs", ".go")):
                 try:
-                    with open(os.path.join(root_dir, file), "r", encoding="utf-8") as cf:
+                    with open(os.path.join(root_dir, file), "r", encoding="utf-8", errors="replace") as cf:
                         content = cf.read()
-                        texts.append(f"[Code-{file.split('.')[-1].upper()}] {content[:1000]}")
+                        texts.append(f"[Code-{file.split('.')[-1].upper()}] {content}")
                         code_count += 1
                 except Exception:
                     pass
-                if code_count >= 10:
-                    break
-        if code_count >= 10:
-            break
-    print(f"  Loaded {code_count} code files from the local source directory.")
+    print(f"  Loaded {code_count} local source code files fully.")
 
     # Fallback if everything failed
     if not texts:
@@ -100,10 +100,10 @@ def prepare_multilingual_corpus():
         ]
         
     # Save to corpus
-    with open(CORPUS_PATH, "w", encoding="utf-8") as f:
+    with open(CORPUS_PATH, "w", encoding="utf-8", errors="replace") as f:
         f.write("\n".join(texts))
         
-    training_status["languages"] = ["FineWeb-Edu (English)", "Wikipedia (French & Spanish)", "OpenAssistant (Multilingual Chat)", "Local Code (C/Rust/Go)"]
+    training_status["languages"] = ["FineWeb-Edu (English)", "Wikipedia (EN, FR, ES, VI)", "OpenAssistant (Multilingual Chat)", "Local Code (C/Rust/Go)"]
     print(f"Saved real multilingual corpus to {CORPUS_PATH} ({len(texts)} entries, {os.path.getsize(CORPUS_PATH)} bytes).")
 
 def run_training_loop():

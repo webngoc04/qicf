@@ -203,9 +203,8 @@ fn cmd_run(model: &std::path::Path, prompt: &str, max_tokens: u32,
 
     match gen.generate(prompt, max_tokens) {
         Ok(tokens) => {
-            let output: String = tokens.iter()
-                .map(|&t| std::char::from_u32(t as u32).unwrap_or('?'))
-                .collect();
+            let vocab = Vocab::new();
+            let output = vocab.decode(&tokens);
             println!("Generated ({} tokens):\n{}", tokens.len(), output);
         }
         Err(e) => { eprintln!("Generation error: {e}"); }
@@ -271,6 +270,12 @@ fn cmd_train(model: &std::path::Path, data: &std::path::Path, steps: u32) {
     }
 
     println!("Training complete ({} steps)", steps);
+    if qicf.write_to_file(&model_str) {
+        println!("Model saved successfully to {}", model.display());
+    } else {
+        eprintln!("Error: failed to save model to {}", model.display());
+        std::process::exit(1);
+    }
 }
 
 fn cmd_inspect(model: &std::path::Path, verbose: bool) {
@@ -387,7 +392,8 @@ fn cmd_sandwich(model: &std::path::Path, left: &str, right: &str, middle: u32) {
         std::process::exit(1);
     }
     if let Some(output) = exec.get_sandwich_output() {
-        let out_str: String = output.iter().map(|&t| std::char::from_u32(t as u32).unwrap_or('?')).collect();
+        let vocab = Vocab::new();
+        let out_str = vocab.decode(&output);
         println!("Left anchor:  {}", left);
         println!("Right anchor: {}", right);
         println!("Middle tokens: {}", middle);
@@ -457,29 +463,48 @@ fn cmd_chat(model: &std::path::Path, template: &str, max_tokens: u32, temperatur
     messages.push(ChatMessage::new("system", &format!("You are a helpful assistant. Respond concisely.")));
     println!("Chat started (template: {template}, /bye to quit)");
 
+    let vocab = Vocab::new();
     let stdin = io::stdin();
     loop {
         print!("\nYou: ");
         io::stdout().flush().ok();
         let mut input = String::new();
-        if stdin.lock().read_line(&mut input).is_err() || input.trim() == "/bye" {
+        match stdin.read_line(&mut input) {
+            Ok(0) => break, // EOF
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        let trimmed = input.trim();
+        if trimmed == "/bye" {
             break;
         }
-        messages.push(ChatMessage::new("user", input.trim()));
+        if trimmed.is_empty() {
+            continue;
+        }
+        messages.push(ChatMessage::new("user", trimmed));
         let prompt = apply_template(template, &messages);
         messages.push(ChatMessage::new("assistant", ""));
 
         print!("Assistant: ");
         io::stdout().flush().ok();
-        let mut response = String::new();
+        let mut response_bytes = Vec::new();
         let _ = gen.generate_streaming(&prompt, max_tokens, |token| {
-            let c = std::char::from_u32(token as u32).unwrap_or('?');
-            print!("{c}");
-            io::stdout().flush().ok();
-            response.push(c);
+            let token_str = vocab.id_to_token(token);
+            if token_str.starts_with("<0x") && token_str.ends_with('>') && token_str.len() == 6 {
+                if let Ok(b) = u8::from_str_radix(&token_str[3..5], 16) {
+                    io::stdout().write_all(&[b]).ok();
+                    response_bytes.push(b);
+                    let _ = io::stdout().flush();
+                    return true;
+                }
+            }
+            io::stdout().write_all(token_str.as_bytes()).ok();
+            response_bytes.extend_from_slice(token_str.as_bytes());
+            let _ = io::stdout().flush();
             true
         });
         println!();
+        let response = String::from_utf8_lossy(&response_bytes).into_owned();
         if let Some(last) = messages.last_mut() {
             last.content = response;
         }

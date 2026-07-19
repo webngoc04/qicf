@@ -233,7 +233,7 @@ uint64_t qicf_get_index_tree_root(const struct qicf_context *ctx) {
 
 static uint64_t qicf_tree_alloc_node(struct qicf_context *ctx) {
     if (ctx->n_tree_nodes >= ctx->tree_capacity) {
-        ctx->tree_capacity *= 2;
+        ctx->tree_capacity = ctx->tree_capacity ? ctx->tree_capacity * 2 : 16;
         struct qicf_index_tree_node *tmp = realloc(ctx->tree_nodes,
             ctx->tree_capacity * sizeof(struct qicf_index_tree_node));
         if (!tmp) return (uint64_t)-1;

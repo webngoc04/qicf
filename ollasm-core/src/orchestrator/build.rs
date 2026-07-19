@@ -30,6 +30,10 @@ fn main() {
     } else if target_arch.starts_with("riscv") {
         build.include(kern_dir.join("asm/riscv"));
     }
+    for src in &c_sources {
+        println!("cargo:rerun-if-changed={}", core_dir.join(src).display());
+    }
+
     build.flag("-O3");
     build.compile("ollasm_core_c");
 

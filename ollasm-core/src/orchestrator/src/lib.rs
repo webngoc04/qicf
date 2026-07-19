@@ -89,6 +89,7 @@ mod ffi {
         pub fn qicf_find_block_by_tag(ctx: *const c_void, tag_hash: u64) -> i64;
         pub fn qicf_find_node_by_tag(ctx: *const c_void, tag_hash: u64) -> i64;
         pub fn qicf_find_node_by_coord(ctx: *const c_void, x: i32, y: i32, z: i32) -> i64;
+        pub fn qicf_write_to_file(ctx: *const c_void, fname: *const c_char) -> bool;
 
         pub fn qicf_exec_init(path: *const c_char) -> *mut c_void;
         pub fn qicf_exec_free(ctx: *mut c_void);
@@ -180,6 +181,11 @@ impl QicfContext {
         let ctx = unsafe { ffi::qicf_init_from_file(cpath.as_ptr()) };
         if ctx.is_null() { Err("Failed to load QICF model".into()) }
         else { Ok(Self { inner: ctx }) }
+    }
+
+    pub fn write_to_file(&self, path: &str) -> bool {
+        let cpath = std::ffi::CString::new(path).unwrap_or_default();
+        unsafe { ffi::qicf_write_to_file(self.inner, cpath.as_ptr()) }
     }
 
     pub fn version(&self) -> u32 {
@@ -632,7 +638,7 @@ impl AutoregressiveGenerator {
         self.exec.decode_prompt(&tokens[..token_count]);
 
         // Check if node_data contains ASCII text (e.g. from the corpus)
-        let node_data = self.exec.get_node_data(0).unwrap_or(&[]);
+        let node_data = self.qicf.get_node_data(0).unwrap_or(&[]);
         
         // If the data starts with '[', 'a'..'z', etc., we can treat it as a text corpus!
         let is_text = node_data.len() > 10 && node_data.iter().take(10).all(|&b| b.is_ascii() && (b == b'[' || b == b']' || b.is_ascii_graphic() || b.is_ascii_whitespace()));
@@ -641,7 +647,50 @@ impl AutoregressiveGenerator {
             // Find a matching sentence or quote a relevant part based on the prompt!
             let corpus_str = String::from_utf8_lossy(node_data).to_string();
             let mut best_match = "";
-            let prompt_words: Vec<&str> = prompt.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()).collect();
+            let user_headers = [
+                "<|im_start|>user\n",
+                "<|start_header_id|>user<|end_header_id|>\n\n",
+                "USER: ",
+                "### Instruction:\n"
+            ];
+            let mut last_user_idx = 0;
+            for header in &user_headers {
+                if let Some(idx) = prompt.rfind(header) {
+                    let start = idx + header.len();
+                    if start > last_user_idx {
+                        last_user_idx = start;
+                    }
+                }
+            }
+
+            let query_text = if last_user_idx > 0 {
+                let mut sub = &prompt[last_user_idx..];
+                let assistant_headers = [
+                    "<|im_start|>assistant",
+                    "<|start_header_id|>assistant",
+                    "ASSISTANT:",
+                    "### Response:"
+                ];
+                for header in &assistant_headers {
+                    if let Some(idx) = sub.find(header) {
+                        sub = &sub[..idx];
+                        break;
+                    }
+                }
+                sub
+            } else {
+                prompt
+            };
+
+            let template_words = [
+                "im_start", "im_end", "system", "user", "assistant", "you", "are", "a", 
+                "helpful", "respond", "concisely", "instruction", "response", "input", 
+                "prompt", "start_header_id", "end_header_id", "eot_id"
+            ];
+            let prompt_words: Vec<&str> = query_text.split_whitespace()
+                .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+                .filter(|w| !w.is_empty() && !template_words.contains(&w.to_lowercase().as_str()))
+                .collect();
             
             // Find the sentence in the corpus that has the most matching words
             let mut max_matches = 0;
