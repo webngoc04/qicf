@@ -1,0 +1,91 @@
+#version 460 core
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct ActivationRay {
+    vec3 origin;
+    vec3 direction;
+    float tmin;
+    float tmax;
+    uint  token_id;
+    uint  query_id;
+};
+
+struct NodeCoord {
+    vec3 coord;
+    float radius;
+};
+
+struct FeedbackSignal {
+    uint  query_id;
+    uint  target_node_id;
+    float expected_energy;
+    float actual_energy;
+};
+
+layout(std430, binding = 0) readonly buffer Rays {
+    ActivationRay rays[];
+} ray_buffer;
+
+layout(std430, binding = 1) readonly buffer Signals {
+    FeedbackSignal signals[];
+} feedback_buffer;
+
+layout(std430, binding = 2) buffer NodeCoords {
+    NodeCoord coords[];
+} node_coords;
+
+layout(push_constant) uniform PushConstants {
+    uint num_signals;
+    float learning_rate;
+    float attraction_coef;
+    float repulsion_coef;
+} params;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= params.num_signals) return;
+
+    FeedbackSignal sig = feedback_buffer.signals[idx];
+    uint node_id = sig.target_node_id;
+    
+    // Protect array boundaries
+    if (node_id == 0xFFFFFFFF) return;
+
+    ActivationRay ray = ray_buffer.rays[sig.query_id];
+
+    // Compute coordinate adjustment forces in 3D Space
+    vec3 node_pos = node_coords.coords[node_id].coord;
+    
+    // Vector closest approach point calculation
+    vec3 ray_origin = ray.origin;
+    vec3 ray_dir = normalize(ray.direction);
+    vec3 w = node_pos - ray_origin;
+    float projection = dot(w, ray_dir);
+    vec3 closest_approach = ray_origin + projection * ray_dir;
+    
+    // Direction vector from node to query ray path
+    vec3 force_dir = closest_approach - node_pos;
+    float dist = length(force_dir);
+    if (dist > 1e-4) {
+        force_dir = normalize(force_dir);
+    } else {
+        force_dir = vec3(0.0);
+    }
+
+    // Gradient force adjustment: attraction or repulsion based on energy discrepancy
+    float energy_diff = sig.expected_energy - sig.actual_energy;
+    vec3 delta = vec3(0.0);
+    if (energy_diff > 0.0) {
+        // Attract node to the ray path (pull related concepts closer)
+        delta = force_dir * energy_diff * params.attraction_coef * params.learning_rate;
+    } else {
+        // Repel node from the ray path (push conflicting concepts away)
+        delta = -force_dir * abs(energy_diff) * params.repulsion_coef * params.learning_rate;
+    }
+
+    // Apply the spatial coordinate update (CoW state updated directly in VRAM)
+    node_coords.coords[node_id].coord += delta;
+}

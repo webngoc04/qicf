@@ -47,6 +47,7 @@ struct qicf_vk_context {
     struct qicf_vk_pipeline  dequant_pipeline;
     struct qicf_vk_pipeline  matmul_pipeline;
     struct qicf_vk_pipeline  attention_pipeline;
+    struct qicf_vk_pipeline  backward_pipeline;
 
     uint64_t                 bvh_node_count;
 };
@@ -472,6 +473,12 @@ void qicf_vk_free(struct qicf_vk_context *ctx) {
         vkDestroyPipelineLayout(ctx->device, ctx->attention_pipeline.layout, NULL);
         vkDestroyDescriptorPool(ctx->device, ctx->attention_pipeline.desc_pool, NULL);
         vkDestroyDescriptorSetLayout(ctx->device, ctx->attention_pipeline.desc_layout, NULL);
+    }
+    if (ctx->backward_pipeline.valid) {
+        vkDestroyPipeline(ctx->device, ctx->backward_pipeline.pipeline, NULL);
+        vkDestroyPipelineLayout(ctx->device, ctx->backward_pipeline.layout, NULL);
+        vkDestroyDescriptorPool(ctx->device, ctx->backward_pipeline.desc_pool, NULL);
+        vkDestroyDescriptorSetLayout(ctx->device, ctx->backward_pipeline.desc_layout, NULL);
     }
 
     vkDestroyFence(ctx->device, ctx->fence, NULL);
@@ -1519,6 +1526,147 @@ bool qicf_vk_dispatch_attention(struct qicf_vk_context *ctx,
     qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_keys]);
     qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_values]);
     qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_out]);
+
+    return ok;
+}
+
+bool qicf_vk_create_backward_pipeline(struct qicf_vk_context *ctx) {
+    VkShaderModule shader = NULL;
+    for (uint32_t i = 0; i < ctx->num_shaders; i++) {
+        if (ctx->shaders[i].valid && ctx->shaders[i].path &&
+            strstr(ctx->shaders[i].path, "bvh_backward")) {
+            shader = ctx->shaders[i].module;
+            break;
+        }
+    }
+    if (!shader) return false;
+
+    VkDescriptorSetLayoutBinding bindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}, // Rays
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}, // Feedback Signals
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}, // NodeCoords
+    };
+
+    return qicf_vk_create_compute_pipeline(ctx, shader, "main",
+                                            bindings, 3, &ctx->backward_pipeline);
+}
+
+bool qicf_vk_dispatch_backward(struct qicf_vk_context *ctx,
+                                struct qicf_context *model_ctx,
+                                const struct qicf_vk_ray *rays,
+                                uint64_t num_rays,
+                                const struct qicf_vk_feedback_signal *signals,
+                                uint64_t num_signals,
+                                float learning_rate)
+{
+    if (!ctx->backward_pipeline.valid) return false;
+    if (num_rays == 0 || num_rays > QICF_VK_MAX_RAYS) return false;
+    if (num_signals == 0) return false;
+
+    struct qicf_vk_model_data *md = model_ctx ? model_ctx->backend_data : NULL;
+    if (!md || !md->valid || !md->nodes_buffer.valid) return false;
+
+    // Align Rays to std430 layout
+    struct {
+        float    origin[4];
+        float    tmin;
+        float    pad_after_tmin[3];
+        float    direction[4];
+        float    tmax;
+        uint32_t token_id;
+        uint32_t query_id;
+        uint32_t pad0;
+        uint32_t pad1;
+        uint32_t pad2[3];
+    } aligned_rays[QICF_VK_MAX_RAYS];
+
+    for (uint64_t i = 0; i < num_rays; i++) {
+        aligned_rays[i].origin[0] = rays[i].origin_x;
+        aligned_rays[i].origin[1] = rays[i].origin_y;
+        aligned_rays[i].origin[2] = rays[i].origin_z;
+        aligned_rays[i].origin[3] = 0.0f;
+        aligned_rays[i].tmin = rays[i].tmin;
+        aligned_rays[i].direction[0] = rays[i].dir_x;
+        aligned_rays[i].direction[1] = rays[i].dir_y;
+        aligned_rays[i].direction[2] = rays[i].dir_z;
+        aligned_rays[i].direction[3] = 0.0f;
+        aligned_rays[i].tmax = rays[i].tmax;
+        aligned_rays[i].token_id = rays[i].token_id;
+        aligned_rays[i].query_id = rays[i].query_id;
+        aligned_rays[i].pad0 = 0;
+        aligned_rays[i].pad1 = 0;
+    }
+
+    size_t rays_size = (sizeof(aligned_rays[0]) * num_rays + 255) & ~255;
+    size_t sigs_size = (sizeof(struct qicf_vk_feedback_signal) * num_signals + 255) & ~255;
+
+    int slot_rays = qicf_vk_alloc_buffer_slot(ctx);
+    if (slot_rays < 0) return false;
+    if (!qicf_vk_create_buffer(ctx, rays_size,
+                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                &ctx->buffers[slot_rays]))
+        return false;
+
+    int slot_sigs = qicf_vk_alloc_buffer_slot(ctx);
+    if (slot_sigs < 0) {
+        qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_rays]);
+        return false;
+    }
+    if (!qicf_vk_create_buffer(ctx, sigs_size,
+                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                &ctx->buffers[slot_sigs])) {
+        qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_rays]);
+        return false;
+    }
+
+    memcpy(ctx->buffers[slot_rays].mapped, aligned_rays, sizeof(aligned_rays[0]) * num_rays);
+    memcpy(ctx->buffers[slot_sigs].mapped, signals, sizeof(signals[0]) * num_signals);
+
+    VkBuffer bufs[] = {
+        ctx->buffers[slot_rays].buf,
+        ctx->buffers[slot_sigs].buf,
+        md->nodes_buffer.buf,
+    };
+
+    VkDescriptorSetLayoutBinding bindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+    };
+
+    qicf_vk_update_descriptors(ctx, ctx->backward_pipeline.desc_set, bindings, 3, bufs);
+
+    struct {
+        uint32_t num_signals;
+        float learning_rate;
+        float attraction_coef;
+        float repulsion_coef;
+    } push_consts = { (uint32_t)num_signals, learning_rate, 1.0f, 1.0f };
+
+    uint32_t groups = (num_signals + 63) / 64;
+    bool ok = qicf_vk_one_shot_compute(ctx, ctx->backward_pipeline.pipeline,
+                                        ctx->backward_pipeline.layout,
+                                        ctx->backward_pipeline.desc_set,
+                                        groups, 1, 1,
+                                        &push_consts, sizeof(push_consts));
+
+    // Copy modified node coords back to CPU memory if successful
+    if (ok && model_ctx->nodes && model_ctx->n_nodes > 0) {
+        struct {
+            float coord[4];
+            float radius;
+        } *gpu_nodes = (void *)md->nodes_buffer.mapped;
+        for (uint64_t i = 0; i < model_ctx->n_nodes; i++) {
+            model_ctx->nodes[i].info.coord.x = (int32_t)gpu_nodes[i].coord[0];
+            model_ctx->nodes[i].info.coord.y = (int32_t)gpu_nodes[i].coord[1];
+            model_ctx->nodes[i].info.coord.z = (int32_t)gpu_nodes[i].coord[2];
+        }
+    }
+
+    qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_rays]);
+    qicf_vk_destroy_buffer(ctx->device, &ctx->buffers[slot_sigs]);
 
     return ok;
 }

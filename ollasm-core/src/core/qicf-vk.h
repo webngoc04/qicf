@@ -137,4 +137,21 @@ bool qicf_vk_dispatch_attention(struct qicf_vk_context *ctx,
                                  const float *values, size_t values_size,
                                  void *outputs, size_t outputs_size);
 
+struct qicf_vk_feedback_signal {
+    uint32_t query_id;
+    uint32_t target_node_id;
+    float expected_energy;
+    float actual_energy;
+};
+
+bool qicf_vk_create_backward_pipeline(struct qicf_vk_context *ctx);
+
+bool qicf_vk_dispatch_backward(struct qicf_vk_context *ctx,
+                                struct qicf_context *model_ctx,
+                                const struct qicf_vk_ray *rays,
+                                uint64_t num_rays,
+                                const struct qicf_vk_feedback_signal *signals,
+                                uint64_t num_signals,
+                                float learning_rate);
+
 #endif

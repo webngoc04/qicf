@@ -51,6 +51,11 @@ int main() {
     assert(loaded);
     printf("  bvh_attention.spv loaded\n");
 
+    loaded = qicf_vk_load_shader_spv(vk, "../kernels/glsl/bvh_backward.spv",
+                                      QICF_VK_SHADER_COMPUTE);
+    assert(loaded);
+    printf("  bvh_backward.spv loaded\n");
+
     // Test 3: Create pipelines
     printf("Test 3: Create compute pipelines\n");
     assert(qicf_vk_create_bvh_build_pipeline(vk));
@@ -67,6 +72,9 @@ int main() {
 
     assert(qicf_vk_create_attention_pipeline(vk));
     printf("  Attention pipeline OK\n");
+
+    assert(qicf_vk_create_backward_pipeline(vk));
+    printf("  Backward pipeline OK\n");
 
     // Test 4: Build BVH from block AABBs
     printf("Test 4: BVH build\n");
@@ -188,6 +196,27 @@ int main() {
         printf("  Ray 0 hit node %u, score %f\n", attention_outputs[0].node_id, attention_outputs[0].score);
     } else {
         printf("  Attention dispatch skipped or failed\n");
+    }
+
+    // Test 9: Backward Query Dispatch
+    printf("Test 9: Backward training dispatch\n");
+    struct qicf_vk_feedback_signal signals[2];
+    signals[0].query_id = 0;
+    signals[0].target_node_id = 0;
+    signals[0].expected_energy = 1.0f;
+    signals[0].actual_energy = 0.2f;
+
+    signals[1].query_id = 1;
+    signals[1].target_node_id = 1;
+    signals[1].expected_energy = 0.0f;
+    signals[1].actual_energy = 0.8f;
+
+    bool back_ok = qicf_vk_dispatch_backward(vk, model_ctx, rays, 2,
+                                              signals, 2, 0.01f);
+    if (back_ok) {
+        printf("  Backward training dispatch executed successfully\n");
+    } else {
+        printf("  Backward training dispatch skipped or failed\n");
     }
 
     // Cleanup

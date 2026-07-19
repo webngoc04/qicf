@@ -121,6 +121,8 @@ mod ffi {
         pub fn qicf_vk_dispatch_software_rays(ctx: *mut c_void, model_ctx: *const c_void, rays: *const c_void, num_rays: u64, hits: *mut c_void, out_active: *mut u64) -> bool;
         pub fn qicf_vk_create_attention_pipeline(ctx: *mut c_void) -> bool;
         pub fn qicf_vk_dispatch_attention(ctx: *mut c_void, model_ctx: *const c_void, rays: *const c_void, num_rays: u64, keys: *const c_void, keys_size: usize, values: *const c_void, values_size: usize, outputs: *mut c_void, outputs_size: usize) -> bool;
+        pub fn qicf_vk_create_backward_pipeline(ctx: *mut c_void) -> bool;
+        pub fn qicf_vk_dispatch_backward(ctx: *mut c_void, model_ctx: *const c_void, rays: *const c_void, num_rays: u64, signals: *const c_void, num_signals: u64, learning_rate: f32) -> bool;
 
         pub fn qicf_cow_init(ctx: *mut c_void) -> *mut c_void;
         pub fn qicf_cow_free(tc: *mut c_void);
@@ -540,6 +542,45 @@ impl QicfVkContext {
                 num_rays,
                 hits.as_mut_ptr() as *mut _,
                 out_active,
+            )
+        }
+    }
+
+    pub fn create_attention_pipeline(&self) -> bool {
+        unsafe { ffi::qicf_vk_create_attention_pipeline(self.inner) }
+    }
+
+    pub fn dispatch_attention(&self, model_ctx: *const std::ffi::c_void, rays: &[u8], num_rays: u64, keys: &[f32], values: &[f32], outputs: &mut [u8]) -> bool {
+        unsafe {
+            ffi::qicf_vk_dispatch_attention(
+                self.inner,
+                model_ctx,
+                rays.as_ptr() as *const _,
+                num_rays,
+                keys.as_ptr() as *const _,
+                keys.len() * 4,
+                values.as_ptr() as *const _,
+                values.len() * 4,
+                outputs.as_mut_ptr() as *mut _,
+                outputs.len()
+            )
+        }
+    }
+
+    pub fn create_backward_pipeline(&self) -> bool {
+        unsafe { ffi::qicf_vk_create_backward_pipeline(self.inner) }
+    }
+
+    pub fn dispatch_backward(&self, model_ctx: *const std::ffi::c_void, rays: &[u8], num_rays: u64, signals: &[u8], num_signals: u64, learning_rate: f32) -> bool {
+        unsafe {
+            ffi::qicf_vk_dispatch_backward(
+                self.inner,
+                model_ctx,
+                rays.as_ptr() as *const _,
+                num_rays,
+                signals.as_ptr() as *const _,
+                num_signals,
+                learning_rate
             )
         }
     }
