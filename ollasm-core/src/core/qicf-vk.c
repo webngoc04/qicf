@@ -365,6 +365,7 @@ void qicf_vk_model_data_free(VkDevice dev, struct qicf_vk_model_data *md) {
     if (md->bvh_buffer.valid) qicf_vk_destroy_buffer(dev, &md->bvh_buffer);
     if (md->blocks_buffer.valid) qicf_vk_destroy_buffer(dev, &md->blocks_buffer);
     if (md->nodemap_buffer.valid) qicf_vk_destroy_buffer(dev, &md->nodemap_buffer);
+    if (md->nodes_buffer.valid) qicf_vk_destroy_buffer(dev, &md->nodes_buffer);
     free(md);
 }
 
@@ -780,6 +781,41 @@ bool qicf_vk_build_bvh(struct qicf_vk_context *ctx,
                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                     &md->nodemap_buffer))
             return false;
+    }
+
+    // Allocate persistent nodes_buffer for core node coordinates
+    uint64_t upload_nodes = model_ctx->n_nodes > 0 ? model_ctx->n_nodes : 1;
+    size_t nodes_buf_size = upload_nodes * sizeof(struct { float coord[4]; float radius; });
+    if (!md->nodes_buffer.valid) {
+        if (!qicf_vk_create_buffer(ctx, nodes_buf_size,
+                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                    VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                    &md->nodes_buffer))
+            return false;
+    }
+    
+    struct {
+        float coord[4];
+        float radius;
+    } *gpu_nodes = (void *)md->nodes_buffer.mapped;
+    if (gpu_nodes) {
+        if (model_ctx->n_nodes > 0) {
+            for (uint64_t i = 0; i < model_ctx->n_nodes; i++) {
+                gpu_nodes[i].coord[0] = (float)model_ctx->nodes[i].info.coord.x;
+                gpu_nodes[i].coord[1] = (float)model_ctx->nodes[i].info.coord.y;
+                gpu_nodes[i].coord[2] = (float)model_ctx->nodes[i].info.coord.z;
+                gpu_nodes[i].coord[3] = 0.0f;
+                gpu_nodes[i].radius = 1.5f; // Standard default radius for sphere checks
+            }
+        } else {
+            gpu_nodes[0].coord[0] = 0.0f;
+            gpu_nodes[0].coord[1] = 0.0f;
+            gpu_nodes[0].coord[2] = 0.0f;
+            gpu_nodes[0].coord[3] = 0.0f;
+            gpu_nodes[0].radius = 1.0f;
+        }
     }
 
     uint32_t *nodemap_data = (uint32_t *)md->nodemap_buffer.mapped;
@@ -1326,10 +1362,11 @@ bool qicf_vk_create_attention_pipeline(struct qicf_vk_context *ctx) {
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}, // Keys Buffer
         {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}, // Values Buffer
         {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}, // Outputs
+        {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}, // NodeCoords
     };
 
     return qicf_vk_create_compute_pipeline(ctx, shader, "main",
-                                            bindings, 5, &ctx->attention_pipeline);
+                                            bindings, 6, &ctx->attention_pipeline);
 }
 
 bool qicf_vk_dispatch_attention(struct qicf_vk_context *ctx,
@@ -1446,6 +1483,7 @@ bool qicf_vk_dispatch_attention(struct qicf_vk_context *ctx,
         ctx->buffers[slot_keys].buf,
         ctx->buffers[slot_values].buf,
         ctx->buffers[slot_out].buf,
+        md->nodes_buffer.buf,
     };
 
     VkDescriptorSetLayoutBinding bindings[] = {
@@ -1454,9 +1492,10 @@ bool qicf_vk_dispatch_attention(struct qicf_vk_context *ctx,
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
         {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
     };
 
-    qicf_vk_update_descriptors(ctx, ctx->attention_pipeline.desc_set, bindings, 5, bufs);
+    qicf_vk_update_descriptors(ctx, ctx->attention_pipeline.desc_set, bindings, 6, bufs);
 
     struct {
         uint32_t num_rays;

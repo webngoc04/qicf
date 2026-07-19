@@ -1,5 +1,6 @@
 #version 460 core
 #extension GL_EXT_scalar_block_layout : enable
+#extension GL_EXT_shader_explicit_arithmetic_types : enable
 #extension GL_KHR_shader_subgroup_arithmetic : enable
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -26,6 +27,11 @@ struct BVHNode {
     uint  primitive_count;
     uint  first_primitive;
     uint  is_leaf;
+};
+
+struct NodeCoord {
+    vec3 coord;
+    float radius;
 };
 
 struct AttentionResult {
@@ -55,6 +61,10 @@ layout(std430, binding = 4) buffer Outputs {
     AttentionResult results[];
 } out_buffer;
 
+layout(std430, binding = 5) readonly buffer NodeCoords {
+    NodeCoord coords[];
+} node_coords;
+
 layout(push_constant) uniform PushConstants {
     uint num_rays;
     uint head_dim;
@@ -74,6 +84,20 @@ bool ray_aabb_intersect(vec3 origin, vec3 dir, AABB box, out float t) {
     return t_exit >= t_enter && t_exit > 0.0;
 }
 
+bool intersect_sphere(vec3 orig, vec3 dir, vec3 center, float radius, out float t) {
+    vec3 oc = orig - center;
+    float a = dot(dir, dir);
+    float b = 2.0 * dot(oc, dir);
+    float c = dot(oc, oc) - radius * radius;
+    float disc = b * b - 4.0 * a * c;
+    if (disc < 0.0) return false;
+    float sqrtd = sqrt(disc);
+    float t0 = (-b - sqrtd) / (2.0 * a);
+    float t1 = (-b + sqrtd) / (2.0 * a);
+    t = min(t0, t1);
+    return t >= 0.0;
+}
+
 void main() {
     uint ray_idx = gl_GlobalInvocationID.x;
     if (ray_idx >= params.num_rays) return;
@@ -82,7 +106,7 @@ void main() {
     vec3 origin = ray.origin;
     vec3 dir = ray.direction;
 
-    // BVH Traversal Stack
+    // Stage 1: Traverse BVH tree to find the best active Knowledge Block (using AABB)
     uint stack[32];
     uint stack_ptr = 0;
     float best_t = 1e30;
@@ -116,8 +140,32 @@ void main() {
     }
 
     if (any_hit && hit_node != 0xFFFFFFFF) {
-        uint block_id = bvh_buffer.nodes[hit_node].block_id;
         uint first_prim = bvh_buffer.nodes[hit_node].first_primitive;
+        uint prim_count = bvh_buffer.nodes[hit_node].primitive_count;
+
+        // Stage 2: Deep traversal - sweep child CKNs inside the hit Block using Sphere bounds
+        uint best_node = first_prim;
+        float best_node_t = 1e30;
+        bool sphere_hit = false;
+
+        for (uint n = 0; n < prim_count; n++) {
+            uint node_id = first_prim + n;
+            vec3 center = node_coords.coords[node_id].coord;
+            float radius = node_coords.coords[node_id].radius;
+            float t_node;
+            if (intersect_sphere(origin, dir, center, radius, t_node)) {
+                if (t_node < best_node_t) {
+                    best_node_t = t_node;
+                    best_node = node_id;
+                    sphere_hit = true;
+                }
+            }
+        }
+
+        // Fallback to first primitive if no sphere intersection was found
+        if (!sphere_hit) {
+            best_node = first_prim;
+        }
 
         // Grouped Query Attention Head mapping
         uint q_head = ray_idx % params.num_heads;
@@ -126,7 +174,7 @@ void main() {
 
         // Perform dot-product attention
         float score = 0.0;
-        uint key_offset = first_prim * params.head_dim + kv_head * params.head_dim;
+        uint key_offset = best_node * params.head_dim + kv_head * params.head_dim;
         
         // Accumulate Q * K^T
         for (uint d = 0; d < params.head_dim; d++) {
@@ -140,11 +188,11 @@ void main() {
 
         // Output results
         out_buffer.results[ray_idx].query_id = ray.query_id;
-        out_buffer.results[ray_idx].node_id = first_prim;
+        out_buffer.results[ray_idx].node_id = best_node;
         out_buffer.results[ray_idx].score = score;
 
         // Multiply attention score by Value vector (V) and write back
-        uint val_offset = first_prim * params.head_dim + kv_head * params.head_dim;
+        uint val_offset = best_node * params.head_dim + kv_head * params.head_dim;
         for (uint d = 0; d < 128; d++) {
             float v_val = (d < params.head_dim) ? value_buffer.data[val_offset + d] : 0.0;
             out_buffer.results[ray_idx].val[d] = score * v_val;

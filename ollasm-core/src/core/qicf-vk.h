@@ -29,6 +29,7 @@ struct qicf_vk_model_data {
     struct qicf_vk_buffer bvh_buffer;
     struct qicf_vk_buffer blocks_buffer;
     struct qicf_vk_buffer nodemap_buffer;
+    struct qicf_vk_buffer nodes_buffer;
     uint64_t              bvh_node_count;
     uint64_t              num_blocks;
     bool                  valid;
