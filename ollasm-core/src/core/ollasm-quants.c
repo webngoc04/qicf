@@ -580,51 +580,107 @@ void quantize_row_q6_K_ref(const float *x, olm_block_q6_K *y, int64_t k) {
     const int nb = k / OLM_QK_K;
     for (int i = 0; i < nb; i++) {
         const float *x_row = x + i * OLM_QK_K;
-        float amax = 0.0f;
+
+        // Find per-sub-block max absolute values (16 sub-blocks of 16 elements)
         float sub_amax[16];
+        float max_scale = 0.0f;
         for (int j = 0; j < 16; j++) {
-            sub_amax[j] = 0;
+            sub_amax[j] = 0.0f;
             for (int l = 0; l < 16; l++) {
                 const float v = fabsf(x_row[j*16 + l]);
                 if (v > sub_amax[j]) sub_amax[j] = v;
-                if (v > amax) amax = v;
+            }
+            // Effective scale so that q in [-32,31] covers the sub-block range
+            float scale_f = sub_amax[j] / 32.0f;
+            if (scale_f > max_scale) max_scale = scale_f;
+        }
+
+        // d and sc are chosen so that d * sc[j] ≈ sub_amax[j] / 32
+        // sc[j] stored as int8, use 127 as max scale factor (matching GGML convention)
+        if (max_scale == 0.0f) max_scale = 1.0f / 32.0f;
+        const float d = max_scale / 127.0f;
+        y[i].d = OLM_FP32_TO_FP16(d);
+        if (d == 0.0f) {
+            memset(y[i].ql, 0, OLM_QK_K/2);
+            memset(y[i].qh, 0, OLM_QK_K/4);
+            memset(y[i].scales, 0, OLM_QK_K/16);
+            continue;
+        }
+
+        // Intermediate buffer: biased unsigned quanized values [0,63] = q+32
+        uint8_t L[OLM_QK_K];
+        for (int j = 0; j < 16; j++) {
+            float scale_f = sub_amax[j] / 32.0f;
+            int sc = (int)(127.0f * scale_f / max_scale + 0.5f);
+            if (sc < 0) sc = 0;
+            if (sc > 127) sc = 127;
+            y[i].scales[j] = sc;
+
+            float ds = d * sc;
+            if (ds == 0.0f) {
+                for (int l = 0; l < 16; l++) L[j*16 + l] = 32;
+                continue;
+            }
+            const float ids = 1.0f / ds;
+            for (int l = 0; l < 16; l++) {
+                int q = (int)(x_row[j*16 + l] * ids + 0.5f);
+                if (q < -32) q = -32;
+                if (q > 31) q = 31;
+                L[j*16 + l] = q + 32; // biased unsigned [0,63]
             }
         }
-        const float d = amax / 32.0f;
-        const float id = d ? 1.0f/d : 0.0f;
-        y[i].d = OLM_FP32_TO_FP16(d);
+
+        // Pack L[] into ql/qh in chunk order (128-element groups)
+        // This layout MUST match dequantize_row_q6_K which reads 32 iterations,
+        // each iteration producing 4 outputs (l, l+32, l+64, l+96) from
+        // ql[l], ql[l+32], qh[l] bytes.
         memset(y[i].ql, 0, OLM_QK_K/2);
         memset(y[i].qh, 0, OLM_QK_K/4);
-        for (int j = 0; j < 16; j++) {
-            int scale = (int)(sub_amax[j] / d);
-            if (scale < -32) scale = -32;
-            if (scale > 31) scale = 31;
-            y[i].scales[j] = scale;
-            for (int l = 0; l < 16; l++) {
-                int q = (int)(x_row[j*16 + l] * id + 0.5f);
-                if (q < -32) q = -32; if (q > 31) q = 31;
-                int abs_q = q < 0 ? -q : q;
-                int sign = q < 0 ? 1 : 0;
-                int bit = j*16 + l;
-                y[i].ql[bit/2] |= (abs_q & 0xF) << (4*(bit%2));
-                if (abs_q >> 4) y[i].qh[bit/4] |= (1 << (2*(bit%4)));
-                if (sign) y[i].qh[bit/4] |= (2 << (2*(bit%4)));
+        uint8_t *ql = y[i].ql;
+        uint8_t *qh = y[i].qh;
+        for (int j = 0; j < OLM_QK_K; j += 128) {
+            for (int l = 0; l < 32; ++l) {
+                uint8_t q1 = L[j + l +  0] & 0xF;
+                uint8_t q2 = L[j + l + 32] & 0xF;
+                uint8_t q3 = L[j + l + 64] & 0xF;
+                uint8_t q4 = L[j + l + 96] & 0xF;
+                ql[l+ 0] = q1 | (q3 << 4);
+                ql[l+32] = q2 | (q4 << 4);
+                qh[l] = (L[j + l +  0] >> 4) |
+                        ((L[j + l + 32] >> 4) << 2) |
+                        ((L[j + l + 64] >> 4) << 4) |
+                        ((L[j + l + 96] >> 4) << 6);
             }
+            ql += 64;
+            qh += 32;
         }
     }
 }
 
 void dequantize_row_q6_K(const olm_block_q6_K *x, float *y, int64_t k) {
     assert(k % OLM_QK_K == 0);
-    const int nb = k / OLM_QK_K;
+    const int64_t nb = k / OLM_QK_K;
     for (int i = 0; i < nb; i++) {
         const float d = OLM_FP16_TO_FP32(x[i].d);
-        for (int j = 0; j < OLM_QK_K; ++j) {
-            int ql = (x[i].ql[j/2] >> (4*(j%2))) & 0xF;
-            int qh = (x[i].qh[j/4] >> (2*(j%4))) & 0x3;
-            int q = (ql | (qh << 4)) & 0x3F;
-            if (q >= 32) q -= 64;
-            y[i*OLM_QK_K + j] = d * q;
+        const uint8_t *ql = x[i].ql;
+        const uint8_t *qh = x[i].qh;
+        const int8_t  *sc = x[i].scales;
+        for (int n = 0; n < OLM_QK_K; n += 128) {
+            for (int l = 0; l < 32; ++l) {
+                int is = l / 16;
+                int q1 = ((ql[l +  0] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32;
+                int q2 = ((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
+                int q3 = ((ql[l +  0] >> 4) | (((qh[l] >> 4) & 3) << 4)) - 32;
+                int q4 = ((ql[l + 32] >> 4) | (((qh[l] >> 6) & 3) << 4)) - 32;
+                y[l       ] = d * sc[is]     * q1;
+                y[l + 32  ] = d * sc[is + 2] * q2;
+                y[l + 64  ] = d * sc[is + 4] * q3;
+                y[l + 96  ] = d * sc[is + 6] * q4;
+            }
+            y  += 128;
+            ql += 64;
+            qh += 32;
+            sc += 8;
         }
     }
 }

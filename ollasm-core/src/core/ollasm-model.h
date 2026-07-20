@@ -55,6 +55,8 @@ struct olm_model {
     int n_ctx;
     int n_vocab;
     float eps;
+    float rope_freq_base;
+    int rope_dim;
 
     struct olm_tensor *tok_embd;
     struct olm_model_layer layers[OLM_MAX_LAYERS];

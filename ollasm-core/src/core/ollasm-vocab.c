@@ -264,6 +264,88 @@ bool olm_vocab_add_bpe_rank(struct olm_vocab *vocab, uint32_t a, uint32_t b, int
     return true;
 }
 
+// Simplified GPT-2 pre-tokenizer: splits text into pieces preserving leading whitespace
+static int gpt2_pretokenize(const char *text, char ***out_pieces) {
+    int len = (int)strlen(text);
+    int max_pieces = len > 0 ? len : 1;
+    char **pieces = malloc((size_t)max_pieces * sizeof(char *));
+    if (!pieces) return -1;
+    int n = 0;
+    int pos = 0;
+
+    while (pos < len && n < max_pieces) {
+        int space_start = pos;
+        while (pos < len && isspace((unsigned char)text[pos])) pos++;
+        int space_len = pos - space_start;
+
+        if (pos >= len) {
+            if (space_len > 0) {
+                pieces[n] = malloc((size_t)space_len + 1);
+                if (!pieces[n]) goto cleanup;
+                memcpy(pieces[n], text + space_start, (size_t)space_len);
+                pieces[n][space_len] = '\0';
+                n++;
+            }
+            break;
+        }
+
+        int word_start = space_start;
+        while (pos < len && !isspace((unsigned char)text[pos]) && text[pos] != 0) {
+            if (text[pos] == '\'' && pos + 1 < len) {
+                char next = text[pos + 1];
+                if (next == 't' || next == 's' || next == 'm' || next == 'd' ||
+                    (next == 'r' && pos + 2 < len && text[pos + 2] == 'e') ||
+                    (next == 'v' && pos + 2 < len && text[pos + 2] == 'e') ||
+                    (next == 'l' && pos + 2 < len && text[pos + 2] == 'l')) {
+                    pos++;
+                    continue;
+                }
+            }
+            pos++;
+        }
+
+        int word_len = pos - word_start;
+        if (word_len > 0) {
+            pieces[n] = malloc((size_t)word_len + 1);
+            if (!pieces[n]) goto cleanup;
+            memcpy(pieces[n], text + word_start, (size_t)word_len);
+            pieces[n][word_len] = '\0';
+            n++;
+        }
+    }
+
+    *out_pieces = pieces;
+    return n;
+
+cleanup:
+    for (int k = 0; k < n; k++) free(pieces[k]);
+    free(pieces);
+    *out_pieces = NULL;
+    return -1;
+}
+
+// GPT-2 bytes-to-unicode: map raw byte value to vocabulary token ID
+static int gpt2_byte_to_token_id(int byte_val) {
+    if (byte_val >= 33 && byte_val <= 126) return byte_val - 33;
+    if (byte_val >= 161 && byte_val <= 172) return byte_val - 161 + 94;
+    if (byte_val >= 174 && byte_val <= 255) return byte_val - 174 + 106;
+    if (byte_val >= 0 && byte_val <= 32) return byte_val + 188;
+    if (byte_val >= 127 && byte_val <= 160) return byte_val - 127 + 221;
+    if (byte_val == 173) return 255;
+    return -1;
+}
+
+// Inverse GPT-2 mapping: unicode codepoint -> raw byte
+static int gpt2_unicode_to_byte(uint32_t cp) {
+    if (cp >= 0x21 && cp <= 0x7E) return (int)cp;
+    if (cp >= 0xA1 && cp <= 0xAC) return (int)cp;
+    if (cp >= 0xAE && cp <= 0xFF) return (int)cp;
+    if (cp >= 0x100 && cp <= 0x120) return (int)(cp - 0x100);
+    if (cp >= 0x121 && cp <= 0x142) return (int)(cp - 0x121 + 127);
+    if (cp == 0x143) return 173;
+    return -1;
+}
+
 int olm_vocab_encode_bpe(const struct olm_vocab *vocab, const char *text,
                           int32_t *output, int max_tokens) {
     if (!vocab || !text || !output || max_tokens <= 0) return -1;
@@ -271,77 +353,79 @@ int olm_vocab_encode_bpe(const struct olm_vocab *vocab, const char *text,
     int text_len = (int)strlen(text);
     if (text_len == 0) return 0;
 
-    int cap = text_len < 256 ? 256 : text_len;
-    uint32_t *ids = malloc((size_t)cap * sizeof(uint32_t));
-    if (!ids) return -1;
-    int n_ids = 0;
+    char **pieces = NULL;
+    int n_pieces = gpt2_pretokenize(text, &pieces);
+    if (n_pieces <= 0) return 0;
 
-    for (int i = 0; i < text_len; i++) {
-        int tid = -1;
-        char byte_buf[10];
+    int out_n = 0;
 
-        // Try raw byte as single-char token
-        char raw[2] = { text[i], '\0' };
-        tid = olm_vocab_find_token(vocab, raw);
+    for (int p = 0; p < n_pieces && out_n < max_tokens; p++) {
+        const char *piece_text = pieces[p];
+        int piece_len = (int)strlen(piece_text);
 
-        // Fallback to <0x%02X> format
-        if (tid < 0) {
-            snprintf(byte_buf, sizeof(byte_buf), "<0x%02X>", (uint8_t)text[i]);
-            tid = olm_vocab_find_token(vocab, byte_buf);
+        int cap = piece_len < 64 ? 64 : piece_len;
+        uint32_t *ids = malloc((size_t)cap * sizeof(uint32_t));
+        if (!ids) { free(pieces); return -1; }
+        int n_ids = 0;
+
+        for (int i = 0; i < piece_len; i++) {
+            int tid = gpt2_byte_to_token_id((unsigned char)piece_text[i]);
+            if (tid < 0 || tid >= vocab->n_tokens) continue;
+            if (n_ids >= cap) {
+                cap *= 2;
+                uint32_t *tmp = realloc(ids, (size_t)cap * sizeof(uint32_t));
+                if (!tmp) { free(ids); free(pieces); return -1; }
+                ids = tmp;
+            }
+            ids[n_ids++] = (uint32_t)tid;
         }
 
-        if (tid < 0) continue;
-        if (n_ids >= cap) {
-            cap *= 2;
-            uint32_t *tmp = realloc(ids, (size_t)cap * sizeof(uint32_t));
-            if (!tmp) { free(ids); return -1; }
-            ids = tmp;
-        }
-        ids[n_ids++] = (uint32_t)tid;
-    }
+        if (n_ids == 0) { free(ids); continue; }
 
-    if (n_ids == 0) { free(ids); return 0; }
+        while (n_ids > 1) {
+            int best_rank = 2147483647;
+            int best_pos = -1;
 
-    while (n_ids > 1) {
-        int best_rank = 2147483647;
-        int best_pos = -1;
-
-        for (int i = 0; i < n_ids - 1; i++) {
-            for (int j = 0; j < vocab->n_bpe_ranks; j++) {
-                if (vocab->bpe_ranks[j].a == ids[i] &&
-                    vocab->bpe_ranks[j].b == ids[i+1]) {
-                    if (vocab->bpe_ranks[j].rank < best_rank) {
-                        best_rank = vocab->bpe_ranks[j].rank;
-                        best_pos = i;
+            for (int i = 0; i < n_ids - 1; i++) {
+                for (int j = 0; j < vocab->n_bpe_ranks; j++) {
+                    if (vocab->bpe_ranks[j].a == ids[i] &&
+                        vocab->bpe_ranks[j].b == ids[i+1]) {
+                        if (vocab->bpe_ranks[j].rank < best_rank) {
+                            best_rank = vocab->bpe_ranks[j].rank;
+                            best_pos = i;
+                        }
+                        break;
                     }
-                    break;
                 }
             }
+
+            if (best_pos < 0) break;
+
+            const char *ta = vocab->tokens[ids[best_pos]].text;
+            const char *tb = vocab->tokens[ids[best_pos + 1]].text;
+            char merged[OLM_VOCAB_MAX_TOKEN_SIZE * 2];
+            int mlen = snprintf(merged, sizeof(merged), "%s%s", ta, tb);
+            if (mlen < 0 || (size_t)mlen >= sizeof(merged)) break;
+
+            int merged_id = olm_vocab_find_token(vocab, merged);
+            if (merged_id < 0) break;
+
+            ids[best_pos] = (uint32_t)merged_id;
+            for (int k = best_pos + 1; k < n_ids - 1; k++) {
+                ids[k] = ids[k + 1];
+            }
+            n_ids--;
         }
 
-        if (best_pos < 0) break;
-
-        const char *ta = vocab->tokens[ids[best_pos]].text;
-        const char *tb = vocab->tokens[ids[best_pos + 1]].text;
-        char merged[OLM_VOCAB_MAX_TOKEN_SIZE * 2];
-        int mlen = snprintf(merged, sizeof(merged), "%s%s", ta, tb);
-        if (mlen < 0 || (size_t)mlen >= sizeof(merged)) break;
-
-        int merged_id = olm_vocab_find_token(vocab, merged);
-        if (merged_id < 0) break;
-
-        ids[best_pos] = (uint32_t)merged_id;
-        for (int k = best_pos + 1; k < n_ids - 1; k++) {
-            ids[k] = ids[k + 1];
+        int to_copy = n_ids < (max_tokens - out_n) ? n_ids : (max_tokens - out_n);
+        for (int i = 0; i < to_copy; i++) {
+            output[out_n++] = (int32_t)ids[i];
         }
-        n_ids--;
+        free(ids);
     }
 
-    int out_n = n_ids < max_tokens ? n_ids : max_tokens;
-    for (int i = 0; i < out_n; i++) {
-        output[i] = (int32_t)ids[i];
-    }
-    free(ids);
+    for (int k = 0; k < n_pieces; k++) free(pieces[k]);
+    free(pieces);
     return out_n;
 }
 
@@ -454,14 +538,49 @@ int olm_vocab_decode(const struct olm_vocab *vocab, const int32_t *tokens,
             bytes[n_bytes++] = (uint8_t)bv;
         } else {
             int tlen = (int)strlen(tt);
-            if (n_bytes + tlen >= buf_cap) {
-                while (n_bytes + tlen >= buf_cap) buf_cap *= 2;
-                uint8_t *tmp = realloc(bytes, (size_t)buf_cap);
-                if (!tmp) { free(bytes); return -1; }
-                bytes = tmp;
+            int in_pos = 0;
+            while (in_pos < tlen) {
+                if (n_bytes + 4 >= buf_cap) {
+                    buf_cap *= 2;
+                    uint8_t *tmp = realloc(bytes, (size_t)buf_cap);
+                    if (!tmp) { free(bytes); return -1; }
+                    bytes = tmp;
+                }
+                uint32_t cp;
+                int seq_len;
+                uint8_t b0 = (uint8_t)tt[in_pos];
+                if (b0 < 0x80) {
+                    cp = b0; seq_len = 1;
+                } else if ((b0 & 0xE0) == 0xC0 && in_pos + 1 < tlen) {
+                    cp = b0 & 0x1F; cp = (cp << 6) | ((uint8_t)tt[in_pos+1] & 0x3F);
+                    seq_len = (cp >= 0x80) ? 2 : -1;
+                } else if ((b0 & 0xF0) == 0xE0 && in_pos + 2 < tlen) {
+                    cp = b0 & 0x0F; cp = (cp << 6) | ((uint8_t)tt[in_pos+1] & 0x3F);
+                    cp = (cp << 6) | ((uint8_t)tt[in_pos+2] & 0x3F);
+                    seq_len = (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) ? 3 : -1;
+                } else if ((b0 & 0xF8) == 0xF0 && in_pos + 3 < tlen) {
+                    cp = b0 & 0x07; cp = (cp << 6) | ((uint8_t)tt[in_pos+1] & 0x3F);
+                    cp = (cp << 6) | ((uint8_t)tt[in_pos+2] & 0x3F);
+                    cp = (cp << 6) | ((uint8_t)tt[in_pos+3] & 0x3F);
+                    seq_len = (cp >= 0x10000 && cp <= 0x10FFFF) ? 4 : -1;
+                } else {
+                    seq_len = -1;
+                }
+                if (seq_len < 0) {
+                    bytes[n_bytes++] = (uint8_t)tt[in_pos];
+                    in_pos++;
+                } else {
+                    int byte_val = gpt2_unicode_to_byte(cp);
+                    if (byte_val >= 0) {
+                        bytes[n_bytes++] = (uint8_t)byte_val;
+                    } else {
+                        for (int k = 0; k < seq_len; k++) {
+                            bytes[n_bytes++] = (uint8_t)tt[in_pos + k];
+                        }
+                    }
+                    in_pos += seq_len;
+                }
             }
-            memcpy(bytes + n_bytes, tt, (size_t)tlen);
-            n_bytes += tlen;
         }
     }
 

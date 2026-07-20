@@ -25,8 +25,7 @@ static void matmul_f32(float *dst, const float *a, const float *b, int m, int n,
     }
 }
 
-static void rope(float *row, int pos, int n_dims, int n_embd) {
-    float theta_base = 10000.0f;
+static void rope(float *row, int pos, int n_dims, int n_embd, float theta_base) {
     for (int i = 0; i < n_dims; i += 2) {
         float theta = powf(theta_base, -2.0f * i / n_dims);
         float cos_val = cosf(pos * theta);
@@ -85,7 +84,7 @@ static struct olm_tensor *load_weight_f32(const struct olm_context *ctx, const c
     if (wtype == OLM_TYPE_F32) {
         memcpy(t->data, src, ne0 * ne1 * sizeof(float));
     } else {
-        dequantize_row(wtype, src, (float *)t->data, ne0 * ne1);
+        dequantize_row(wtype, src, (float *)t->data, (int)(ne0 * ne1));
     }
     return t;
 }
@@ -105,9 +104,11 @@ struct olm_model *olm_model_load(const char *path) {
     m->n_head_kv = (int)kv_get_f64(ctx, "llama.attention.head_count_kv", m->n_head);
     m->n_layers = (int)kv_get_f64(ctx, "llama.block_count", 32);
     m->n_ctx    = (int)kv_get_f64(ctx, "llama.context_length", 2048);
-    m->n_vocab  = (int)kv_get_f64(ctx, "llama.vocab_size", 32000);
-    m->eps      = 1e-5f;
-    m->n_threads = 1;
+    m->n_vocab    = (int)kv_get_f64(ctx, "llama.vocab_size", 32000);
+    m->eps        = 1e-5f;
+    m->rope_freq_base = (float)kv_get_f64(ctx, "llama.rope.freq_base", 10000.0f);
+    m->rope_dim = (int)kv_get_f64(ctx, "llama.rope.dimension_count", m->n_embd / m->n_head);
+    m->n_threads  = 1;
     m->tp = NULL;
 
     if (m->n_head_kv <= 0) m->n_head_kv = m->n_head;
@@ -120,9 +121,12 @@ struct olm_model *olm_model_load(const char *path) {
     int n_kv_embd = m->n_embd * m->n_head_kv / m->n_head;
 
     m->tok_embd = load_weight_f32(ctx, "token_embd.weight", m->n_embd, m->n_vocab);
-    if (!m->tok_embd) m->tok_embd = load_weight_f32(ctx, "token_embd", m->n_embd, m->n_vocab);
     if (!m->tok_embd) {
-        fprintf(stderr, "Warning: token_embd.weight not found\n");
+        fprintf(stderr, "Warning: token_embd.weight not found, trying token_embd\n");
+        m->tok_embd = load_weight_f32(ctx, "token_embd", m->n_embd, m->n_vocab);
+    }
+    if (!m->tok_embd) {
+        fprintf(stderr, "Warning: token_embd not found either, allocating zero\n");
         m->tok_embd = olm_tensor_alloc(OLM_TYPE_F32, m->n_embd, m->n_vocab, 1, 1);
     }
 
@@ -187,6 +191,41 @@ struct olm_model *olm_model_load(const char *path) {
         m->output_w = olm_tensor_alloc(OLM_TYPE_F32, m->n_embd, m->n_vocab, 1, 1);
         olm_tensor_set_name(m->output_w, "output.weight");
         memcpy(m->output_w->data, m->tok_embd->data, m->n_embd * m->n_vocab * sizeof(float));
+    }
+
+    // DEBUG: verify embedding loaded correctly
+    if (m->tok_embd) {
+        float *e = (float*)m->tok_embd->data;
+        fprintf(stderr, "DBGLOAD: tok_embd ne=[%ld,%ld] type=%d first=%f\n",
+            (long)m->tok_embd->ne[0], (long)m->tok_embd->ne[1],
+            (int)m->tok_embd->type, e[0]);
+        fprintf(stderr, "DBGLOAD: embd[0][0..2]=[%f,%f,%f] embd[9906][0..2]=[%f,%f,%f]\n",
+            e[0*m->n_embd], e[0*m->n_embd+1], e[0*m->n_embd+2],
+            e[9906*m->n_embd], e[9906*m->n_embd+1], e[9906*m->n_embd+2]);
+    }
+    // DEBUG: verify first layer weight loaded correctly
+    if (m->n_layers > 0 && m->layers[0].wq) {
+        float *w = (float*)m->layers[0].wq->data;
+        fprintf(stderr, "DBGLOAD: blk0.wq ne=[%ld,%ld] type=%d first=%f\n",
+            (long)m->layers[0].wq->ne[0], (long)m->layers[0].wq->ne[1],
+            (int)m->layers[0].wq->type, w[0]);
+    }
+    if (m->output_w) {
+        float *o = (float*)m->output_w->data;
+        fprintf(stderr, "DBGLOAD: output_w ne=[%ld,%ld] type=%d first=%f\n",
+            (long)m->output_w->ne[0], (long)m->output_w->ne[1],
+            (int)m->output_w->type, o[0]);
+    }
+    {
+        int tid = find_tensor_by_name(ctx, "token_embd.weight");
+        int qtype = (int)olm_get_tensor_type(ctx, tid);
+        const void *src = olm_get_tensor_data(ctx, tid);
+        // Check if the first 8 bytes of raw data match expectation
+        const uint8_t *raw = (const uint8_t*)src;
+        fprintf(stderr, "DBGLOAD: GGUF token_embd: type=%d(%s) blk_size=%zu raw_first8=", qtype, olm_type_name((enum olm_type)qtype), sizeof(olm_block_q6_K));
+        for (int i = 0; i < 8; i++) fprintf(stderr, "%02x", raw[i]);
+        fprintf(stderr, "\n");
+        // Check scratch buffer size vs what's needed now
     }
 
     int cache_ctx = m->n_ctx < 2048 ? m->n_ctx : 2048;
@@ -331,6 +370,20 @@ int olm_model_eval(struct olm_model *m, const int *tokens, int n_tokens, int n_p
     if (!m || !tokens || n_tokens <= 0) return -1;
     if (n_past + n_tokens > m->n_ctx) return -2;
 
+    // Ensure scratch buffer is large enough for this call
+    // Peak per-layer: proj(n_embd*n_tok) + ffn_normed + gate + up + ffn_out
+    //               = 3*n_embd*n_tok + 2*n_ff*n_tok + score(n_past+n_tok)
+    // Plus persistant: embd_in = n_embd*n_tok
+    // Total: 4*n_embd*n_tok + 2*n_ff*n_tok + (n_past+n_tok)
+    int n_ff_est = m->n_embd * 4;
+    int needed = 4 * m->n_embd * n_tokens + 2 * n_ff_est * n_tokens + n_past + n_tokens;
+    if (needed > m->scratch_size) {
+        float *new_scratch = realloc(m->scratch, needed * sizeof(float));
+        if (!new_scratch) return -3;
+        m->scratch = new_scratch;
+        m->scratch_size = needed;
+    }
+
     // Route to threaded path if thread pool is active
     if (m->n_threads > 1 && m->tp) {
         struct olm_threadpool *tp = m->tp;
@@ -374,10 +427,17 @@ int olm_model_eval(struct olm_model *m, const int *tokens, int n_tokens, int n_p
             memcpy(embd_in + t * n_embd, (const float *)m->tok_embd->data + tok * n_embd, n_embd * sizeof(float));
     }
     float *x = embd_in;
+    { int any_nan = 0; for (int i = 0; i < n_embd * n_tokens; i++) if (isnan(x[i])) { any_nan = 1; break; }
+      float ss = 0; for (int i = 0; i < n_embd; i++) ss += x[i]*x[i];
+      fprintf(stderr, "DBGX: after_embd has_nan=%d rms=%f first5=[%f,%f,%f,%f,%f]\n",
+        any_nan, sqrtf(ss/n_embd), x[0], x[1], x[2], x[3], x[4]); }
 
     for (int layer = 0; layer < m->n_layers; layer++) {
         struct olm_model_layer *l = &m->layers[layer];
         int soff_l = soff;
+        // DEBUG: check for nan at start of layer
+        { int nn = 0; for (int i = 0; i < n_embd * n_tokens; i++) if (isnan(x[i])) { nn++; break; }
+          if (nn) fprintf(stderr, "DBGLAYER: L%d start x has nan!\n", layer); }
 
         float *attn_normed = scratch_alloc(m, n_embd * n_tokens, &soff);
         if (!attn_normed) return -4;
@@ -386,6 +446,7 @@ int olm_model_eval(struct olm_model *m, const int *tokens, int n_tokens, int n_p
             for (int i = 0; i < n_embd; i++)
                 attn_normed[t * n_embd + i] *= l->attn_norm_w[i];
         }
+        if (layer == 0) { int nn=0; for(int i=0;i<n_embd;i++)if(isnan(attn_normed[i])){nn=1;break;} fprintf(stderr,"DBGLAYER0: rmsnorm nn=%d a0=%f\n",nn,attn_normed[0]); }
 
         float *q = scratch_alloc(m, n_embd * n_tokens, &soff);
         float *k = scratch_alloc(m, n_kv_embd * n_tokens, &soff);
@@ -396,9 +457,14 @@ int olm_model_eval(struct olm_model *m, const int *tokens, int n_tokens, int n_p
             if (l->wq) matmul_f32(q + t * n_embd, (const float *)l->wq->data, in, n_embd, 1, n_embd);
             if (l->wk) matmul_f32(k + t * n_kv_embd, (const float *)l->wk->data, in, n_kv_embd, 1, n_embd);
             if (l->wv) matmul_f32(v + t * n_kv_embd, (const float *)l->wv->data, in, n_kv_embd, 1, n_embd);
-            rope(q + t * n_embd, n_past + t, d * 2, n_embd);
-            rope(k + t * n_kv_embd, n_past + t, d * 2, n_kv_embd);
+            for (int h = 0; h < n_head; h++)
+                rope(q + t * n_embd + h * d, n_past + t, m->rope_dim, n_embd - h * d, m->rope_freq_base);
+            for (int h = 0; h < n_head_kv; h++)
+                rope(k + t * n_kv_embd + h * d, n_past + t, m->rope_dim, n_kv_embd - h * d, m->rope_freq_base);
         }
+        if (layer == 0) { int nn=0,nn2=0; for(int i=0;i<n_embd;i++){if(isnan(q[i]))nn=1;if(isinf(q[i]))nn2=1;} fprintf(stderr,"DBGLAYER0: q nn=%d inf=%d q0=%f\n",nn,nn2,q[0]); }
+        if (layer == 0) { int nn=0,nn2=0; for(int i=0;i<n_kv_embd;i++){if(isnan(v[i]))nn=1;if(isinf(v[i]))nn2=1;} fprintf(stderr,"DBGLAYER0: v nn=%d inf=%d v0=%f v%d=%f\n",nn,nn2,v[0],n_kv_embd-1,v[n_kv_embd-1]); }
+        if (layer == 0) { int nn=0; for(int i=0;i<n_kv_embd;i++)if(isnan(k[i]))nn=1; fprintf(stderr,"DBGLAYER0: k nn=%d k0=%f\n",nn,k[0]); }
 
         int kv_head = n_past;
         for (int t = 0; t < n_tokens; t++) {
@@ -429,13 +495,17 @@ int olm_model_eval(struct olm_model *m, const int *tokens, int n_tokens, int n_p
                         sum += score[j] * (m->kv_cache.v + layer * cache_stride + j * n_kv_embd + kv_h * d)[l];
                     attn_out[t * n_embd + h * d + l] = sum;
                 }
+                // DEBUG per-head
+                if (layer == 0 && t == 0) { for (int i = 0; i < d; i++) if (isnan(attn_out[t * n_embd + h * d + i])) { fprintf(stderr,"DBGLAYER0: h=%d has nan!\n",h); break; } }
                 soff = soff_l;
             }
         }
+        if (layer == 0) { int nn=0; for(int i=0;i<n_embd;i++)if(isnan(attn_out[i])){nn=1;break;} fprintf(stderr,"DBGLAYER0: attn_out nn=%d ao0=%f\n",nn,attn_out[0]); }
 
         soff = soff_l;
         if (l->wo) {
             float *proj = scratch_alloc(m, n_embd * n_tokens, &soff);
+            if (!proj) return -5;
             for (int t = 0; t < n_tokens; t++) {
                 matmul_f32(proj + t * n_embd, (const float *)l->wo->data, attn_out + t * n_embd, n_embd, 1, n_embd);
                 for (int i = 0; i < n_embd; i++) x[t * n_embd + i] += proj[t * n_embd + i];
@@ -454,6 +524,7 @@ int olm_model_eval(struct olm_model *m, const int *tokens, int n_tokens, int n_p
         float *gate = scratch_alloc(m, n_ff * n_tokens, &soff);
         float *up = scratch_alloc(m, n_ff * n_tokens, &soff);
         float *ffn_out = scratch_alloc(m, n_embd * n_tokens, &soff);
+        if (!gate || !up || !ffn_out) return -6;
 
         for (int t = 0; t < n_tokens; t++) {
             const float *in = ffn_normed + t * n_embd;
@@ -464,6 +535,7 @@ int olm_model_eval(struct olm_model *m, const int *tokens, int n_tokens, int n_p
             if (l->wdown) matmul_f32(ffn_out + t * n_embd, (const float *)l->wdown->data, up + t * n_ff, n_embd, 1, n_ff);
             for (int i = 0; i < n_embd; i++) x[t * n_embd + i] += ffn_out[t * n_embd + i];
         }
+        if (layer == 0) { int nn=0,ni=0; for(int i=0;i<n_embd;i++){if(isnan(x[i]))nn=1;if(isinf(x[i]))ni=1;} fprintf(stderr,"DBGLAYER0: x after L0 nn=%d inf=%d x0=%f\n",nn,ni,x[0]); }
         soff = soff_l;
     }
 
@@ -475,6 +547,19 @@ int olm_model_eval(struct olm_model *m, const int *tokens, int n_tokens, int n_p
         matmul_f32(logits, (const float *)m->output_w->data, x + last * n_embd, m->n_vocab, 1, n_embd);
     else if (m->tok_embd)
         matmul_f32(logits, (const float *)m->tok_embd->data, x + last * n_embd, m->n_vocab, 1, n_embd);
+    // DEBUG: check input embedding
+    { float *e = (float*)m->tok_embd->data;
+      float mn = 1e30f, mx = -1e30f, ss = 0;
+      for (int i = 0; i < m->n_embd; i++) { float v = e[i]; if (v < mn) mn = v; if (v > mx) mx = v; ss += v*v; }
+      fprintf(stderr, "DBGEMB: tok=0 min=%f max=%f rms=%f\n", mn, mx, sqrtf(ss/m->n_embd)); }
+    // DEBUG: check X stats
+    { float xsum = 0; for (int i = 0; i < n_embd; i++) xsum += fabsf(x[last * n_embd + i]);
+      fprintf(stderr, "DBGOUT: x sum|abs|=%f first5=[%f,%f,%f,%f,%f]\n", xsum, x[last*n_embd], x[last*n_embd+1], x[last*n_embd+2], x[last*n_embd+3], x[last*n_embd+4]); }
+    // DEBUG: compare matmul result vs manual dot
+    { float dot = 0; for (int i = 0; i < n_embd; i++) dot += ((float*)m->tok_embd->data)[118043 * n_embd + i] * x[last * n_embd + i];
+      fprintf(stderr, "DBGOUT: tok=118043 manual_dot=%f matmul_logit=%f\n", dot, logits[118043]); }
+    { float dot0 = 0; for (int i = 0; i < n_embd; i++) dot0 += ((float*)m->tok_embd->data)[0 * n_embd + i] * x[last * n_embd + i];
+      fprintf(stderr, "DBGOUT: tok=0 manual_dot=%f matmul_logit=%f\n", dot0, logits[0]); }
 
     return n_tokens;
 }
@@ -594,9 +679,9 @@ static void mt_eval_fn(struct mt_ctx *ctx) {
             int hs = tid * heads_per, he = hs + heads_per;
             if (he > n_head) he = n_head;
             for (int h = hs; h < he; h++) {
-                rope(q + t * n_embd + h * d, n_past + t, d * 2, n_embd);
+                rope(q + t * n_embd + h * d, n_past + t, m->rope_dim, n_embd - h * d, m->rope_freq_base);
                 if (h < n_head_kv)
-                    rope(k_arr + t * n_kv_embd + h * d, n_past + t, d * 2, n_kv_embd);
+                    rope(k_arr + t * n_kv_embd + h * d, n_past + t, m->rope_dim, n_kv_embd - h * d, m->rope_freq_base);
             }
         }
         pthread_barrier_wait(&m->tp->barrier);

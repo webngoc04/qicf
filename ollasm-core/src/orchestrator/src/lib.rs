@@ -759,6 +759,16 @@ impl AutoregressiveGenerator {
         self.model_eval(&tokens, &mut logits)?;
         self.n_past += tokens.len() as i32;
 
+        // DEBUG: dump logit stats after first eval
+        {
+            let (mn, mx) = logits.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+            let nan = logits.iter().filter(|v| v.is_nan()).count();
+            let argmax = logits.iter().enumerate().max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap()).map(|(i, _)| i as i32).unwrap_or(-1);
+            let first5: Vec<_> = logits.iter().take(5).collect();
+            eprintln!("DEBUG logits: min={} max={} nan={} first5={:?} argmax={}",
+                mn, mx, nan, first5, argmax);
+        }
+
         let mut output = Vec::new();
 
         for _ in 0..max_tokens {
