@@ -178,6 +178,13 @@ fn cmd_compile(input: &std::path::Path, output: Option<&std::path::Path>, grid_s
     };
 
     let converter = QicfConverter::new(grid_scale);
+    let input_str = input.to_string_lossy().to_string();
+    println!("Extracting and projecting weights from {}...", input.display());
+    if !converter.from_gguf(&input_str) {
+        eprintln!("Error: failed to extract/project weights from GGUF");
+        std::process::exit(1);
+    }
+
     let path_str = out_path.to_string_lossy().to_string();
     if converter.write_qicf(&path_str) {
         println!("Compiled {} -> {} (grid_scale={})", input.display(), out_path.display(), grid_scale);
@@ -203,8 +210,7 @@ fn cmd_run(model: &std::path::Path, prompt: &str, max_tokens: u32,
 
     match gen.generate(prompt, max_tokens) {
         Ok(tokens) => {
-            let vocab = Vocab::new();
-            let output = vocab.decode(&tokens);
+            let output = gen.vocab().decode(&tokens);
             println!("Generated ({} tokens):\n{}", tokens.len(), output);
         }
         Err(e) => { eprintln!("Generation error: {e}"); }
@@ -585,8 +591,10 @@ fn cmd_sandwich(model: &std::path::Path, left: &str, right: &str, middle: u32) {
         exec.activate_shard(bid);
     }
 
-    let left_tokens: Vec<i32> = left.bytes().map(|b| b as i32).collect();
-    let right_tokens: Vec<i32> = right.bytes().map(|b| b as i32).collect();
+    let vocab = Vocab::load_from_model(&model_str).unwrap_or_else(Vocab::new);
+
+    let left_tokens = vocab.encode(left, 256);
+    let right_tokens = vocab.encode(right, 256);
     let left_anchor = left_tokens.last().copied().unwrap_or(0);
     let right_anchor = right_tokens.first().copied().unwrap_or(0);
 
@@ -597,7 +605,6 @@ fn cmd_sandwich(model: &std::path::Path, left: &str, right: &str, middle: u32) {
         std::process::exit(1);
     }
     if let Some(output) = exec.get_sandwich_output() {
-        let vocab = Vocab::new();
         let out_str = vocab.decode(&output);
         println!("Left anchor:  {}", left);
         println!("Right anchor: {}", right);
@@ -644,7 +651,11 @@ fn cmd_serve(model: Option<&std::path::Path>, host: &str, port: u16,
 }
 
 fn cmd_tokenize(model: &std::path::Path, text: &str) {
-    let vocab = Vocab::new();
+    let model_str = model.to_string_lossy();
+    let vocab = match Vocab::load_from_model(&model_str) {
+        Some(v) => v,
+        None => { eprintln!("Error: failed to load vocabulary from model"); std::process::exit(1); }
+    };
     let tokens = vocab.encode(text, 2048);
     println!("Text: {text}");
     println!("Tokens ({}): {:?}", tokens.len(), tokens);
@@ -664,18 +675,22 @@ fn cmd_chat(model: &std::path::Path, template: &str, max_tokens: u32, temperatur
         Ok(g) => g,
         Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
     };
+    let chat_vocab = ollasm_orchestrator::Vocab::load_from_model(&model_str)
+        .unwrap_or_else(|| {
+            eprintln!("Warning: could not load vocab from model, using fallback");
+            ollasm_orchestrator::Vocab::new()
+        });
     let mut messages = Vec::new();
     messages.push(ChatMessage::new("system", &format!("You are a helpful assistant. Respond concisely.")));
     println!("Chat started (template: {template}, /bye to quit)");
 
-    let vocab = Vocab::new();
     let stdin = io::stdin();
     loop {
         print!("\nYou: ");
         io::stdout().flush().ok();
         let mut input = String::new();
         match stdin.read_line(&mut input) {
-            Ok(0) => break, // EOF
+            Ok(0) => break,
             Ok(_) => {}
             Err(_) => break,
         }
@@ -694,7 +709,7 @@ fn cmd_chat(model: &std::path::Path, template: &str, max_tokens: u32, temperatur
         io::stdout().flush().ok();
         let mut response_bytes = Vec::new();
         let _ = gen.generate_streaming(&prompt, max_tokens, |token| {
-            let token_str = vocab.id_to_token(token);
+            let token_str = chat_vocab.id_to_token(token);
             if token_str.starts_with("<0x") && token_str.ends_with('>') && token_str.len() == 6 {
                 if let Ok(b) = u8::from_str_radix(&token_str[3..5], 16) {
                     io::stdout().write_all(&[b]).ok();

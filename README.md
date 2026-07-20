@@ -1,6 +1,6 @@
 # OLLASM: Next-Generation Model Format & Runtime
 
-**OLLASM** is a revolutionary local model format and runtime design that aims to replace GGUF by completely redesigning how local models are structured, quantized, and executed.
+**OLLASM** is a next-generation local model format and runtime that aims to provide an alternative to GGUF by redesigning how local models are structured, quantized, and executed.
 
 ---
 
@@ -72,12 +72,26 @@ We have prepared comprehensive documentation guides:
 
 ---
 
-## 6. Implementation Status
+## 6. Implementation Status — Beta
 
-* **Autoregressive Generation & SSE Streaming**: Completed ✅ (Supports 17 advanced samplers and OpenAI-compliant chat streams).
-* **Go Verifier Search API Integration**: Completed ✅ (Integrates search consensus with Brave, Tavily, and Google CSE).
-* **Performance Benchmark Harness**: Completed ✅ (Enables cycle-accurate CPU/GPU/memory tracking).
-* **Live-Training CoW Persistence**: Completed ✅ (Supports snapshots, check-summing, and atomic disk commits).
+### Core Inference Pipeline (New in v0.2)
+* **Real GGUF Model Loading & Inference**: Completed ✅ — The C inference engine (`olm_model_load`/`olm_model_eval`) runs real LLaMA-family models from GGUF files. Supports F32 and quantized weight formats with dequantization, RMS norm, RoPE, multi-head attention, SiLU FFN, KV cache, and output projection.
+* **Vocabulary Loading from Model**: Completed ✅ — Tokenizer metadata (BPE/SPM tokens, scores, BPE merge ranks, special token IDs) is loaded directly from GGUF model metadata. Supports both `<0x%02X>` and raw byte token conventions.
+* **Autoregressive Generation**: Completed ✅ — Tokenization → model evaluation → sampling → detokenization pipeline is fully wired through the Rust orchestrator, using the C inference engine.
+* **SSE / OpenAI-Compatible Streaming**: Completed ✅ (Supports 17 advanced samplers and chat streams).
+
+### Existing Infrastructure
+* **Go Verifier & MCP Plugin System**: Completed ✅ (Integrates search consensus with Brave, Tavily, and Google CSE).
+* **QICF 3D Format**: Completed ✅ (Custom 3D spatial-knowledge format with B-Tree indexing, three-domain architecture).
+* **Vulkan GPU Backend**: Completed ✅ (7 compute pipelines: dequant, matmul, BVH build, ray query, attention, backward pass, software fallback).
+* **CPU Assembly Kernels**: Completed ✅ (x86 SSE→AMX, ARM NEON→SME, RISC-V RVV — 63+ assembly files).
+* **Performance Benchmark Harness**: Completed ✅ (CPU/memory cycle-accurate benchmarks; GPU Vulkan init detection).
+* **Live-Training CoW Persistence**: Completed ✅ (Snapshot, checksum, atomic disk commit, rollback, density compaction).
+
+### Known Limitations (pre-1.0)
+* GGUF→QICF conversion produces synthetic 3D projections; real model weight layout in QICF space is not yet validated for inference.
+* Quantized inference relies on CPU dequantization to F32; native quantized matmul on GPU is pipeline-ready but not yet wired at the orchestrator level.
+* GPU benchmark reports Vulkan device capability but does not yet run compute dispatch timing.
 
 ---
 

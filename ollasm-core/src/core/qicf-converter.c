@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 
 #include "qicf-converter.h"
+#include "ollasm-format.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -435,4 +436,80 @@ struct qicf_conv_projection qicf_conv_project_kmeans(
     free(cluster_starts);
 
     return proj;
+}
+
+bool qicf_conv_from_gguf(struct qicf_conv_context *ctx, const char *gguf_path) {
+    struct olm_init_params params = { .no_alloc = false, .ctx = NULL };
+    struct olm_context *olm = olm_init_from_file(gguf_path, params);
+    if (!olm) {
+        fprintf(stderr, "Failed to load GGUF model: %s\n", gguf_path);
+        return false;
+    }
+
+    qicf_set_model_name(ctx->output_ctx, "Projected GGUF Model");
+    qicf_set_author(ctx->output_ctx, "ollasm-core");
+
+    int64_t n_tensors = olm_get_n_tensors(olm);
+    for (int64_t i = 0; i < n_tensors; i++) {
+        const char *name = olm_get_tensor_name(olm, i);
+        enum olm_type type = olm_get_tensor_type(olm, i);
+        const int64_t *ne = olm_get_tensor_ne(olm, i);
+        const void *data = olm_get_tensor_data(olm, i);
+        if (!data) continue;
+
+        uint64_t block_sz = olm_type_nelements(type);
+        if (block_sz <= 0) block_sz = 1;
+        uint64_t type_sz = olm_type_size(type);
+
+        uint64_t rows = ne[0];
+        uint64_t cols = (ne[1] > 0) ? ne[1] : 1;
+        uint64_t total_elements = rows * cols;
+        uint64_t total_blocks = (total_elements + block_sz - 1) / block_sz;
+        size_t total_bytes = total_blocks * type_sz;
+
+        struct qicf_conv_2d_tensor t2d = {
+            .name = name,
+            .type = type,
+            .n_dims = 2,
+            .data = data,
+            .data_size = total_bytes
+        };
+        t2d.dims[0] = rows;
+        t2d.dims[1] = cols;
+
+        struct qicf_conv_projection proj = qicf_conv_project_2d_to_3d(ctx, &t2d, rows, cols, QICF_CONV_PROJ_SEMANTIC_HASH);
+
+        char desc[256];
+        snprintf(desc, sizeof(desc), "Projected tensor %s (%lu x %lu)", name, (unsigned long)rows, (unsigned long)cols);
+        
+        for (uint64_t m_idx = 0; m_idx < proj.num_mappings; m_idx++) {
+            struct qicf_conv_3d_mapping *m = &proj.mappings[m_idx];
+            qicf_conv_create_block(ctx, name, desc, m);
+            
+            int64_t block_id = qicf_find_block_by_name(ctx->output_ctx, name);
+            if (block_id < 0) block_id = 0;
+
+            uint64_t block_rows = m->original_row_end - m->original_row_start;
+            uint64_t block_cols = m->original_col_end - m->original_col_start;
+            uint64_t node_elements = block_rows * block_cols;
+            uint64_t node_blocks = (node_elements + block_sz - 1) / block_sz;
+            size_t weight_size = node_blocks * type_sz;
+
+            uint64_t start_element_idx = m->original_row_start * cols + m->original_col_start;
+            uint64_t start_block_idx = start_element_idx / block_sz;
+            size_t offset = start_block_idx * type_sz;
+            if (offset >= total_bytes) continue;
+
+            const uint8_t *weight_ptr = (const uint8_t *)data + offset;
+            size_t max_allowed_size = total_bytes - offset;
+            if (weight_size > max_allowed_size) {
+                weight_size = max_allowed_size;
+            }
+
+            qicf_conv_create_node(ctx, (uint64_t)block_id, m, weight_ptr, weight_size, type);
+        }
+    }
+
+    olm_free(olm);
+    return true;
 }

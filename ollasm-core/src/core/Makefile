@@ -5,7 +5,7 @@ CFLAGS += -Wall -Wextra -Wpedantic -std=c11
 CFLAGS += -I.
 LDFLAGS = -lm $(shell pkg-config --libs vulkan 2>/dev/null || echo "-lvulkan")
 
-SRCS = ollasm-quants.c ollasm-format.c ollasm-tensor.c ollasm-vocab.c ollasm-sampler.c ollasm-grammar.c ollasm-batch.c olm_cpu.c qicf-format.c qicf-exec.c qicf-converter.c qicf-vk.c qicf-cow.c
+SRCS = ollasm-quants.c ollasm-format.c ollasm-tensor.c ollasm-vocab.c ollasm-sampler.c ollasm-grammar.c ollasm-batch.c olm_cpu.c qicf-format.c qicf-exec.c qicf-converter.c qicf-vk.c qicf-cow.c ollasm-model.c ollasm-bench.c
 
 # Auto-detect host architecture for assembly kernels
 UNAME_M := $(shell uname -m)

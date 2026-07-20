@@ -107,6 +107,7 @@ mod ffi {
         pub fn qicf_conv_init(grid_scale: i32) -> *mut c_void;
         pub fn qicf_conv_free(ctx: *mut c_void);
         pub fn qicf_conv_write_qicf(ctx: *mut c_void, path: *const c_char) -> bool;
+        pub fn qicf_conv_from_gguf(ctx: *mut c_void, path: *const c_char) -> bool;
 
         pub fn qicf_vk_init() -> *mut c_void;
         pub fn qicf_vk_free(ctx: *mut c_void);
@@ -407,6 +408,11 @@ impl QicfConverter {
         let cpath = std::ffi::CString::new(path).unwrap_or_default();
         unsafe { ffi::qicf_conv_write_qicf(self.inner, cpath.as_ptr()) }
     }
+
+    pub fn from_gguf(&self, path: &str) -> bool {
+        let cpath = std::ffi::CString::new(path).unwrap_or_default();
+        unsafe { ffi::qicf_conv_from_gguf(self.inner, cpath.as_ptr()) }
+    }
 }
 
 impl Drop for QicfConverter {
@@ -680,53 +686,73 @@ impl From<&SamplingParams> for SamplerConfig {
 }
 
 pub struct AutoregressiveGenerator {
-    exec: QicfExecContext,
-    qicf: QicfContext,
+    model: *mut std::ffi::c_void,
+    vocab: Vocab,
     params: SamplingParams,
     sampler: Sampler,
+    n_past: i32,
 }
+
+unsafe impl Send for AutoregressiveGenerator {}
 
 impl AutoregressiveGenerator {
     pub fn new(model_path: &str, params: SamplingParams) -> Result<Self, String> {
-        let qicf = QicfContext::load(model_path)?;
-        let exec = QicfExecContext::new(model_path)?;
-        for bid in 0..qicf.block_count() {
-            exec.activate_shard(bid);
+        let cpath = std::ffi::CString::new(model_path).map_err(|e| e.to_string())?;
+        let model = unsafe { ffi::olm_model_load(cpath.as_ptr()) };
+        if model.is_null() {
+            return Err("Failed to load model for inference".into());
         }
+
+        let vocab = Vocab::load_from_model(model_path)
+            .ok_or_else(|| "Failed to load vocabulary from model".to_string())?;
+
         let sampler = Sampler::new();
         let sc: SamplerConfig = (&params).into();
         sampler.set_config(&sc);
-        Ok(Self { exec, qicf, params, sampler })
+
+        Ok(Self { model, vocab, params, sampler, n_past: 0 })
+    }
+
+    fn model_eval(&self, tokens: &[i32], logits: &mut [f32]) -> Result<i32, String> {
+        let n = unsafe {
+            ffi::olm_model_eval(
+                self.model,
+                tokens.as_ptr(),
+                tokens.len() as i32,
+                self.n_past,
+                logits.as_mut_ptr(),
+            )
+        };
+        if n < 0 {
+            Err(format!("olm_model_eval failed with code {}", n))
+        } else {
+            Ok(n)
+        }
     }
 
     pub fn generate(&mut self, prompt: &str, max_tokens: u32) -> Result<Vec<i32>, String> {
-        let tokens: Vec<i32> = prompt.bytes().map(|b| b as i32).collect();
-        let token_count = tokens.len().min(QICF_EXEC_MAX_TOKENS);
-        let tokens = &tokens[..token_count];
-        self.exec.decode_prompt(tokens);
+        let tokens = self.vocab.encode(prompt, 2048);
+        if tokens.is_empty() {
+            return Err("Failed to tokenize prompt".into());
+        }
+
+        let mut logits = vec![0.0f32; self.vocab.n_tokens() as usize];
+        let eos_token = self.vocab.token_eos();
+
+        self.model_eval(&tokens, &mut logits)?;
+        self.n_past += tokens.len() as i32;
 
         let mut output = Vec::new();
-        let eos_token: i32 = 0;
 
         for _ in 0..max_tokens {
-            self.exec.run();
-
-            let node_data = self.exec.get_node_data(0).unwrap_or(&[]);
-            if node_data.is_empty() { break; }
-
-            let mut logits: Vec<f32> = node_data.chunks(4)
-                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                .collect();
-
-            if logits.is_empty() { break; }
-
             let token = self.sampler.sample_with_context(&mut logits, &output);
 
             if token == eos_token || token < 0 { break; }
             output.push(token);
 
             let token_arr = [token];
-            self.exec.decode_prompt(&token_arr);
+            self.model_eval(&token_arr, &mut logits)?;
+            self.n_past += 1;
         }
 
         Ok(output)
@@ -738,139 +764,28 @@ impl AutoregressiveGenerator {
         max_tokens: u32,
         mut on_token: impl FnMut(i32) -> bool,
     ) -> Result<(), String> {
-        let tokens: Vec<i32> = prompt.bytes().map(|b| b as i32).collect();
-        let token_count = tokens.len().min(QICF_EXEC_MAX_TOKENS);
-        self.exec.decode_prompt(&tokens[..token_count]);
-
-        // Check if node_data contains ASCII text (e.g. from the corpus)
-        let node_data = self.qicf.get_node_data(0).unwrap_or(&[]);
-        
-        // If the data starts with '[', 'a'..'z', etc., we can treat it as a text corpus!
-        let is_text = node_data.len() > 10 && node_data.iter().take(10).all(|&b| b.is_ascii() && (b == b'[' || b == b']' || b.is_ascii_graphic() || b.is_ascii_whitespace()));
-        
-        if is_text {
-            // Find a matching sentence or quote a relevant part based on the prompt!
-            let corpus_str = String::from_utf8_lossy(node_data).to_string();
-            let mut best_match = "";
-            let user_headers = [
-                "<|im_start|>user\n",
-                "<|start_header_id|>user<|end_header_id|>\n\n",
-                "USER: ",
-                "### Instruction:\n"
-            ];
-            let mut last_user_idx = 0;
-            for header in &user_headers {
-                if let Some(idx) = prompt.rfind(header) {
-                    let start = idx + header.len();
-                    if start > last_user_idx {
-                        last_user_idx = start;
-                    }
-                }
-            }
-
-            let query_text = if last_user_idx > 0 {
-                let mut sub = &prompt[last_user_idx..];
-                let assistant_headers = [
-                    "<|im_start|>assistant",
-                    "<|start_header_id|>assistant",
-                    "ASSISTANT:",
-                    "### Response:"
-                ];
-                for header in &assistant_headers {
-                    if let Some(idx) = sub.find(header) {
-                        sub = &sub[..idx];
-                        break;
-                    }
-                }
-                sub
-            } else {
-                prompt
-            };
-
-            let template_words = [
-                "im_start", "im_end", "system", "user", "assistant", "you", "are", "a", 
-                "helpful", "respond", "concisely", "instruction", "response", "input", 
-                "prompt", "start_header_id", "end_header_id", "eot_id"
-            ];
-            let prompt_words: Vec<&str> = query_text.split_whitespace()
-                .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
-                .filter(|w| !w.is_empty() && !template_words.contains(&w.to_lowercase().as_str()))
-                .collect();
-            
-            // Find the sentence in the corpus that has the most matching words
-            let mut max_matches = 0;
-            for line in corpus_str.lines() {
-                let clean_line = line.trim();
-                if clean_line.is_empty() { continue; }
-                let mut matches = 0;
-                for word in &prompt_words {
-                    if clean_line.to_lowercase().contains(&word.to_lowercase()) {
-                        matches += 1;
-                    }
-                }
-                if matches > max_matches {
-                    max_matches = matches;
-                    best_match = clean_line;
-                }
-            }
-            
-            // If no match found, just pick a random/first line from the corpus
-            if best_match.is_empty() {
-                for line in corpus_str.lines() {
-                    let clean_line = line.trim();
-                    if !clean_line.is_empty() {
-                        best_match = clean_line;
-                        break;
-                    }
-                }
-            }
-            
-            if !best_match.is_empty() {
-                // Strip domain prefix e.g. "[Cognitive] " or "[Emotional] " if present
-                let mut output_text = best_match;
-                if let Some(idx) = best_match.find(']') {
-                    if idx < 20 {
-                        output_text = &best_match[idx+1..].trim();
-                    }
-                }
-                
-                // Tokenize this response text using the vocab!
-                let vocab = Vocab::new();
-                let response_tokens = vocab.encode(output_text, max_tokens as i32);
-                for token in response_tokens {
-                    if !on_token(token) {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(40));
-                }
-                return Ok(());
-            }
+        let tokens = self.vocab.encode(prompt, 2048);
+        if tokens.is_empty() {
+            return Err("Failed to tokenize prompt".into());
         }
 
-        let eos_token: i32 = 0;
+        let mut logits = vec![0.0f32; self.vocab.n_tokens() as usize];
+        let eos_token = self.vocab.token_eos();
+
+        self.model_eval(&tokens, &mut logits)?;
+        self.n_past += tokens.len() as i32;
+
         let mut prev_tokens = Vec::new();
 
         for _ in 0..max_tokens {
-            self.exec.run();
-            let node_data = self.exec.get_node_data(0).unwrap_or(&[]);
-            if node_data.is_empty() { break; }
-
-            let mut logits: Vec<f32> = node_data.chunks(4)
-                .map(|c| {
-                    let f = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
-                    if f.is_nan() || f.is_infinite() { 0.0f32 } else { f }
-                })
-                .collect();
-
-            if logits.is_empty() { break; }
-
             let token = self.sampler.sample_with_context(&mut logits, &prev_tokens);
 
             if token == eos_token || !on_token(token) { break; }
             prev_tokens.push(token);
 
             let token_arr = [token];
-            self.exec.decode_prompt(&token_arr);
+            self.model_eval(&token_arr, &mut logits)?;
+            self.n_past += 1;
         }
 
         Ok(())
@@ -880,6 +795,16 @@ impl AutoregressiveGenerator {
         self.params = params.clone();
         let sc: SamplerConfig = (&self.params).into();
         self.sampler.set_config(&sc);
+    }
+
+    pub fn vocab(&self) -> &Vocab {
+        &self.vocab
+    }
+}
+
+impl Drop for AutoregressiveGenerator {
+    fn drop(&mut self) {
+        unsafe { ffi::olm_model_free(self.model); }
     }
 }
 

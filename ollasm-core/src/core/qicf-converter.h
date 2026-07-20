@@ -96,4 +96,8 @@ struct qicf_conv_projection qicf_conv_project_kmeans(
     uint32_t k_clusters,
     uint32_t max_iterations);
 
+bool qicf_conv_from_gguf(
+    struct qicf_conv_context *ctx,
+    const char *gguf_path);
+
 #endif

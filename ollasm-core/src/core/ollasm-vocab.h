@@ -83,4 +83,6 @@ int  olm_vocab_decode(const struct olm_vocab *vocab, const int32_t *tokens, int 
 
 bool olm_vocab_is_eog(const struct olm_vocab *vocab, int token);
 
+struct olm_vocab *olm_vocab_load_from_model_file(const char *path);
+
 #endif

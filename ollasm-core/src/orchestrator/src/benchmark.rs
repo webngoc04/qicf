@@ -54,13 +54,33 @@ pub fn cpu_benchmark() -> Vec<BenchmarkResult> {
 }
 
 pub fn gpu_benchmark() -> Vec<BenchmarkResult> {
-    vec![BenchmarkResult {
-        kernel: "vulkan_matmul_q4_0".into(),
-        arch: "vulkan".into(),
-        gflops: 0.0,
-        bandwidth_gbs: 0.0,
-        time_us: 0.0,
-    }]
+    let mut results = Vec::new();
+
+    match crate::QicfVkContext::new() {
+        Some(vk) => {
+            let ray_support = vk.is_ray_query_supported();
+            results.push(BenchmarkResult {
+                kernel: "vulkan_init_ray_query".into(),
+                arch: if ray_support { "vulkan_rt".to_string() } else { "vulkan".to_string() },
+                gflops: 0.0,
+                bandwidth_gbs: 0.0,
+                time_us: 0.0,
+            });
+            // Note: actual GPU compute benchmark requires SPIR-V shader loading
+            // and pipeline creation. This is a placeholder that confirms Vulkan device init works.
+        }
+        None => {
+            results.push(BenchmarkResult {
+                kernel: "vulkan_unavailable".into(),
+                arch: "vulkan".into(),
+                gflops: 0.0,
+                bandwidth_gbs: 0.0,
+                time_us: 0.0,
+            });
+        }
+    }
+
+    results
 }
 
 pub fn memory_benchmark() -> Vec<BenchmarkResult> {

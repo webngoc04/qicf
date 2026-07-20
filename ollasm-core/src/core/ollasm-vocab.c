@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "ollasm-vocab.h"
+#include "ollasm-format.h"
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -275,10 +276,20 @@ int olm_vocab_encode_bpe(const struct olm_vocab *vocab, const char *text,
     if (!ids) return -1;
     int n_ids = 0;
 
-    char byte_buf[10];
     for (int i = 0; i < text_len; i++) {
-        snprintf(byte_buf, sizeof(byte_buf), "<0x%02X>", (uint8_t)text[i]);
-        int tid = olm_vocab_find_token(vocab, byte_buf);
+        int tid = -1;
+        char byte_buf[10];
+
+        // Try raw byte as single-char token
+        char raw[2] = { text[i], '\0' };
+        tid = olm_vocab_find_token(vocab, raw);
+
+        // Fallback to <0x%02X> format
+        if (tid < 0) {
+            snprintf(byte_buf, sizeof(byte_buf), "<0x%02X>", (uint8_t)text[i]);
+            tid = olm_vocab_find_token(vocab, byte_buf);
+        }
+
         if (tid < 0) continue;
         if (n_ids >= cap) {
             cap *= 2;
@@ -362,9 +373,13 @@ int olm_vocab_encode_spm(const struct olm_vocab *vocab, const char *text,
             output[n_out++] = best_id;
             pos += best_len;
         } else {
-            char byte_buf[10];
-            snprintf(byte_buf, sizeof(byte_buf), "<0x%02X>", (uint8_t)text[pos]);
-            int bid = olm_vocab_find_token(vocab, byte_buf);
+            char raw[2] = { text[pos], '\0' };
+            int bid = olm_vocab_find_token(vocab, raw);
+            if (bid < 0) {
+                char byte_buf[10];
+                snprintf(byte_buf, sizeof(byte_buf), "<0x%02X>", (uint8_t)text[pos]);
+                bid = olm_vocab_find_token(vocab, byte_buf);
+            }
             if (bid >= 0) {
                 output[n_out++] = bid;
             }
@@ -506,4 +521,123 @@ int olm_vocab_decode(const struct olm_vocab *vocab, const int32_t *tokens,
 bool olm_vocab_is_eog(const struct olm_vocab *vocab, int token) {
     if (!vocab) return false;
     return token == vocab->token_eos;
+}
+
+struct olm_vocab *olm_vocab_load_from_model_file(const char *path) {
+    if (!path) return NULL;
+
+    struct olm_init_params params = { .no_alloc = true };
+    struct olm_context *ctx = olm_init_from_file(path, params);
+    if (!ctx) return NULL;
+
+    struct olm_vocab *vocab = olm_vocab_init();
+    if (!vocab) { olm_free(ctx); return NULL; }
+
+    // Determine vocab type
+    int64_t model_kid = olm_find_key(ctx, "tokenizer.ggml.model");
+    if (model_kid >= 0 && olm_get_kv_type(ctx, model_kid) == OLM_KV_STRING) {
+        const char *model_type = olm_get_val_str(ctx, model_kid);
+        if (strcmp(model_type, "gpt2") == 0) {
+            vocab->type = OLM_VOCAB_BPE;
+        } else if (strcmp(model_type, "llama") == 0) {
+            vocab->type = OLM_VOCAB_SPM;
+        } else if (strcmp(model_type, "wordpiece") == 0) {
+            vocab->type = OLM_VOCAB_WPM;
+        } else if (strcmp(model_type, "unigram") == 0) {
+            vocab->type = OLM_VOCAB_UGM;
+        } else {
+            vocab->type = OLM_VOCAB_SPM;
+        }
+    } else {
+        vocab->type = OLM_VOCAB_SPM;
+    }
+
+    // Load tokens
+    int64_t tokens_kid = olm_find_key(ctx, "tokenizer.ggml.tokens");
+    if (tokens_kid >= 0 && olm_get_kv_type(ctx, tokens_kid) == OLM_KV_ARRAY) {
+        int64_t n_tok = (int64_t)olm_get_arr_n(ctx, tokens_kid);
+        for (int64_t i = 0; i < n_tok; i++) {
+            const char *token_str = olm_get_arr_str(ctx, tokens_kid, (size_t)i);
+            if (token_str) {
+                olm_vocab_add_token(vocab, token_str, 0.0f);
+            }
+        }
+    }
+
+    // Load scores
+    int64_t scores_kid = olm_find_key(ctx, "tokenizer.ggml.scores");
+    if (scores_kid >= 0 && olm_get_kv_type(ctx, scores_kid) == OLM_KV_ARRAY) {
+        size_t n_scores = olm_get_arr_n(ctx, scores_kid);
+        const float *scores = (const float *)olm_get_arr_data(ctx, scores_kid);
+        int max_tok = vocab->n_tokens < (int)n_scores ? vocab->n_tokens : (int)n_scores;
+        for (int i = 0; i < max_tok; i++) {
+            vocab->tokens[i].score = scores[i];
+        }
+    }
+
+    // Load BPE merges
+    int64_t merges_kid = olm_find_key(ctx, "tokenizer.ggml.merges");
+    if (merges_kid >= 0 && olm_get_kv_type(ctx, merges_kid) == OLM_KV_ARRAY) {
+        size_t n_merges = olm_get_arr_n(ctx, merges_kid);
+        for (size_t i = 0; i < n_merges; i++) {
+            const char *merge_str = olm_get_arr_str(ctx, merges_kid, i);
+            if (!merge_str) continue;
+            // Format: "token1 token2"
+            const char *space = strchr(merge_str, ' ');
+            if (!space) continue;
+            size_t a_len = (size_t)(space - merge_str);
+            if (a_len == 0 || a_len >= OLM_VOCAB_MAX_TOKEN_SIZE) continue;
+            char a_buf[OLM_VOCAB_MAX_TOKEN_SIZE];
+            memcpy(a_buf, merge_str, a_len);
+            a_buf[a_len] = '\0';
+            const char *b_str = space + 1;
+            int a_id = olm_vocab_find_token(vocab, a_buf);
+            int b_id = olm_vocab_find_token(vocab, b_str);
+            if (a_id >= 0 && b_id >= 0) {
+                olm_vocab_add_bpe_rank(vocab, (uint32_t)a_id, (uint32_t)b_id, (int)i);
+            }
+        }
+    }
+
+    // Load special token IDs - try multiple naming conventions
+    const char *bos_keys[] = {"tokenizer.ggml.bos_token_id", "tokenizer.ggml.bos_id", NULL};
+    for (int ki = 0; bos_keys[ki]; ki++) {
+        int64_t kid = olm_find_key(ctx, bos_keys[ki]);
+        if (kid >= 0) {
+            int64_t id;
+            if (olm_get_kv_type(ctx, kid) == OLM_KV_UINT32)
+                id = (int64_t)olm_get_val_u32(ctx, kid);
+            else if (olm_get_kv_type(ctx, kid) == OLM_KV_INT32)
+                id = (int64_t)olm_get_val_i32(ctx, kid);
+            else break;
+            olm_vocab_set_special(vocab, (int32_t)id, 0);
+            break;
+        }
+    }
+    const char *eos_keys[] = {"tokenizer.ggml.eos_token_id", "tokenizer.ggml.eos_id", NULL};
+    for (int ki = 0; eos_keys[ki]; ki++) {
+        int64_t kid = olm_find_key(ctx, eos_keys[ki]);
+        if (kid >= 0) {
+            int64_t id;
+            if (olm_get_kv_type(ctx, kid) == OLM_KV_UINT32)
+                id = (int64_t)olm_get_val_u32(ctx, kid);
+            else if (olm_get_kv_type(ctx, kid) == OLM_KV_INT32)
+                id = (int64_t)olm_get_val_i32(ctx, kid);
+            else break;
+            olm_vocab_set_special(vocab, (int32_t)id, 1);
+            break;
+        }
+    }
+    const char *pad_keys[] = {"tokenizer.ggml.padding_token_id", "tokenizer.ggml.padding_id", NULL};
+    for (int ki = 0; pad_keys[ki]; ki++) {
+        int64_t kid = olm_find_key(ctx, pad_keys[ki]);
+        if (kid >= 0) {
+            int64_t id = (int64_t)olm_get_val_u32(ctx, kid);
+            olm_vocab_set_special(vocab, (int32_t)id, 5);
+            break;
+        }
+    }
+
+    olm_free(ctx);
+    return vocab;
 }

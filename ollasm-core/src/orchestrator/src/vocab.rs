@@ -45,6 +45,9 @@ mod ffi {
         pub fn olm_vocab_is_eog(
             vocab: *const c_void, token: c_int,
         ) -> bool;
+        pub fn olm_vocab_load_from_model_file(
+            path: *const c_char,
+        ) -> *mut c_void;
     }
 }
 
@@ -168,6 +171,28 @@ impl Vocab {
 
     pub fn is_eog(&self, token: i32) -> bool {
         unsafe { ffi::olm_vocab_is_eog(self.inner as *const _, token) }
+    }
+
+    pub fn load_from_model(path: &str) -> Option<Self> {
+        let cpath = std::ffi::CString::new(path).ok()?;
+        let inner = unsafe { ffi::olm_vocab_load_from_model_file(cpath.as_ptr()) };
+        if inner.is_null() { None }
+        else { Some(Self { inner }) }
+    }
+}
+
+impl Clone for Vocab {
+    fn clone(&self) -> Self {
+        // Create a new vocab with the same tokens by going through text
+        let new = Vocab::new();
+        let n = self.n_tokens();
+        for i in 0..n {
+            let text = self.id_to_token(i);
+            if !text.is_empty() {
+                new.add_token(&text, 0.0);
+            }
+        }
+        new
     }
 }
 

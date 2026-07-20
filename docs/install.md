@@ -1,54 +1,75 @@
 # OLLASM Installation & Usage Guide
 
-This guide describes how to obtain quantized QICF models, run inferences via CLI, host API endpoints, and configure the interactive training web dashboard.
+This guide describes how to run models, use the CLI, host API endpoints, and configure the interactive training dashboard.
 
 ---
 
-## 1. Prepare QICF Models
+## 1. Model Formats
 
-OLLASM uses the custom **QICF (Quantized Interactive Content Format)** format instead of GGUF. QICF files contain a B-Tree index structure for fast, random access to localized knowledge domains (Linguistic, Cognitive, and Emotional).
+OLLASM supports **two model formats**:
 
-Place your model file (e.g., `model.qicf` or `llama-1b.qicf`) in the project root directory.
+### A. GGUF Models (Direct Inference)
+Place your GGUF model file (e.g., `llama-1b.gguf`) in the project root. The inference engine loads LLaMA-family GGUF models directly — no conversion needed.
+
+### B. QICF Models (3D Knowledge Format)
+OLLASM's custom **QICF (Quantized Interactive Content Format)** enables 3D spatial knowledge organization. Convert GGUF to QICF:
+```bash
+./ollasm compile --input model.gguf --output model.qicf --grid-scale 1000
+```
 
 ---
 
 ## 2. CLI Usage & Command Reference
 
-Run the `./ollasm` binary from the target release folder or the linked location:
+Run the `./ollasm` binary from the target release folder:
 
-### A. Inspect Model Metadata (`inspect`)
-View model parameters, embed dimensions, number of blocks, and node metrics:
+### A. Single Generation Mode (`run`)
+Generate tokens with real model inference:
+```bash
+./ollasm run --model llama-1b.gguf --prompt "Why is the sky blue?" --max-tokens 128 --temperature 0.7
+```
+The engine loads the GGUF model, tokenizes the prompt via the model's own vocabulary, runs autoregressive inference, and decodes the output.
+
+### B. Interactive Terminal Chat (`chat`)
+Launch an interactive chat session with chat template support:
+```bash
+./ollasm chat --model llama-1b.gguf --template llama3
+```
+Type messages, receive streaming responses. `/bye` to quit.
+
+### C. Tokenize / Inspect Vocabulary (`tokenize`)
+View how text is tokenized by the model's vocabulary:
+```bash
+./ollasm tokenize --model llama-1b.gguf --text "Hello, world!"
+```
+
+### D. Inspect Model Metadata (`inspect`)
+View QICF model structure (blocks, nodes, domain tags):
 ```bash
 ./ollasm inspect --model model.qicf
 ```
 
-### B. Single Generation Mode (`run`)
-Generate tokens with advanced sampler parameters:
-```bash
-./ollasm run --model model.qicf --prompt "Why is the sky blue?" --max-tokens 128 --temp 0.7
-```
-
-### C. Interactive Terminal Chat (`chat`)
-Launch an interactive chat session:
-```bash
-./ollasm chat --model model.qicf
-```
-
-### D. Copy-on-Write Live-Training (`train`)
-Apply new text corpora to model nodes using atomic CoW patches:
+### E. Copy-on-Write Live-Training (`train`)
+Apply new text corpora to QICF model nodes using atomic CoW patches:
 ```bash
 ./ollasm train --model model.qicf --data multilingual_corpus.txt --steps 50
+```
+
+### F. Convert GGUF to QICF (`compile`)
+Project GGUF weights into 3D QICF knowledge blocks:
+```bash
+./ollasm compile --input model.gguf --output model.qicf --grid-scale 1000
 ```
 
 ---
 
 ## 3. Host an OpenAI-Compatible API Server
 
-OLLASM includes a built-in HTTP server written in Rust, supporting server-sent event (SSE) streaming matching the OpenAI API specifications:
+OLLASM includes a built-in HTTP server with SSE streaming matching the OpenAI API:
 
 Start the API server (default port 8080):
 ```bash
-./ollasm server --model model.qicf --port 8080
+./ollasm serve --model llama-1b.gguf --port 8080
 ```
 
 ### Example API Request (cURL):
@@ -56,7 +77,7 @@ Start the API server (default port 8080):
 curl http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "model.qicf",
+    "model": "llama-1b.gguf",
     "messages": [{"role": "user", "content": "Tell me a joke."}],
     "stream": true
   }'
