@@ -124,7 +124,8 @@ struct qicf_conv_projection qicf_conv_project_2d_to_3d(
             m->extent_y = map_dimension(1, num_clusters_col, ctx->grid_scale, 0);
             m->extent_z = 1;
 
-            if (tensor && tensor->data) {
+            if (tensor && tensor->data && tensor->type == OLM_TYPE_F32 &&
+                tensor->data_size >= num_rows * num_cols * sizeof(float)) {
                 uint64_t block_elems = (row_end - row_start) * (col_end - col_start);
                 const float *w = (const float *)tensor->data + row_start * num_cols + col_start;
                 qicf_conv_compute_density(m, w, block_elems);
@@ -486,8 +487,7 @@ bool qicf_conv_from_gguf(struct qicf_conv_context *ctx, const char *gguf_path) {
             struct qicf_conv_3d_mapping *m = &proj.mappings[m_idx];
             qicf_conv_create_block(ctx, name, desc, m);
             
-            int64_t block_id = qicf_find_block_by_name(ctx->output_ctx, name);
-            if (block_id < 0) block_id = 0;
+            uint64_t block_id = ctx->current_block_id++;
 
             uint64_t block_rows = m->original_row_end - m->original_row_start;
             uint64_t block_cols = m->original_col_end - m->original_col_start;

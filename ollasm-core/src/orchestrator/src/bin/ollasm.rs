@@ -39,6 +39,8 @@ enum Commands {
         top_k: u32,
         #[arg(long, default_value = "0.9")]
         top_p: f32,
+        #[arg(long, default_value_t = 1)]
+        threads: i32,
     },
     /// Live-training loop on a QICF model
     Train {
@@ -104,6 +106,8 @@ enum Commands {
         max_tokens: u32,
         #[arg(long, default_value = "0.8")]
         temperature: f32,
+        #[arg(long, default_value_t = 1)]
+        threads: i32,
     },
     /// List available chat templates
     ListTemplates,
@@ -119,8 +123,8 @@ fn main() {
     match cli.command {
         Commands::Compile { input, output, grid_scale } =>
             cmd_compile(&input, output.as_deref(), grid_scale),
-        Commands::Run { model, prompt, max_tokens, temperature, top_k, top_p } =>
-            cmd_run(&model, &prompt, max_tokens, temperature, top_k, top_p),
+        Commands::Run { model, prompt, max_tokens, temperature, top_k, top_p, threads } =>
+            cmd_run(&model, &prompt, max_tokens, temperature, top_k, top_p, threads),
         Commands::Train { model, data, steps } =>
             cmd_train(&model, &data, steps),
         Commands::Inspect { model, verbose } =>
@@ -133,8 +137,8 @@ fn main() {
             cmd_benchmark(cpu, gpu, memory),
         Commands::Tokenize { model, text } =>
             cmd_tokenize(&model, &text),
-        Commands::Chat { model, template, max_tokens, temperature } =>
-            cmd_chat(&model, &template, max_tokens, temperature),
+        Commands::Chat { model, template, max_tokens, temperature, threads } =>
+            cmd_chat(&model, &template, max_tokens, temperature, threads),
         Commands::ListTemplates =>
             cmd_list_templates(),
         Commands::GrammarCheck { grammar } =>
@@ -195,7 +199,7 @@ fn cmd_compile(input: &std::path::Path, output: Option<&std::path::Path>, grid_s
 }
 
 fn cmd_run(model: &std::path::Path, prompt: &str, max_tokens: u32,
-           temperature: f32, top_k: u32, top_p: f32) {
+           temperature: f32, top_k: u32, top_p: f32, threads: i32) {
     let model_str = model.to_string_lossy();
     println!("Model: {}", model.display());
 
@@ -203,7 +207,7 @@ fn cmd_run(model: &std::path::Path, prompt: &str, max_tokens: u32,
         temperature, top_k, top_p,
         ..Default::default()
     };
-    let mut gen = match ollasm_orchestrator::AutoregressiveGenerator::new(&model_str, params) {
+    let mut gen = match ollasm_orchestrator::AutoregressiveGenerator::with_threads(&model_str, params, threads) {
         Ok(g) => g,
         Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
     };
@@ -663,7 +667,7 @@ fn cmd_tokenize(model: &std::path::Path, text: &str) {
     println!("Roundtrip: {decoded}");
 }
 
-fn cmd_chat(model: &std::path::Path, template: &str, max_tokens: u32, temperature: f32) {
+fn cmd_chat(model: &std::path::Path, template: &str, max_tokens: u32, temperature: f32, threads: i32) {
     use std::io::{self, BufRead, Write};
 
     let model_str = model.to_string_lossy();
@@ -671,7 +675,7 @@ fn cmd_chat(model: &std::path::Path, template: &str, max_tokens: u32, temperatur
         temperature,
         ..Default::default()
     };
-    let mut gen = match ollasm_orchestrator::AutoregressiveGenerator::new(&model_str, params) {
+    let mut gen = match ollasm_orchestrator::AutoregressiveGenerator::with_threads(&model_str, params, threads) {
         Ok(g) => g,
         Err(e) => { eprintln!("Error: {e}"); std::process::exit(1); }
     };

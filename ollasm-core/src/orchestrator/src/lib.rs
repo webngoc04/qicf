@@ -152,6 +152,7 @@ mod ffi {
         pub fn olm_model_load(path: *const c_char) -> *mut c_void;
         pub fn olm_model_free(m: *mut c_void);
         pub fn olm_model_eval(m: *mut c_void, tokens: *const i32, n_tokens: i32, n_past: i32, logits: *mut f32) -> i32;
+        pub fn olm_model_set_n_threads(m: *mut c_void, n_threads: i32);
     }
 
     #[repr(C)]
@@ -487,6 +488,10 @@ impl Model {
         else { Some(Self { inner: m }) }
     }
 
+    pub fn set_n_threads(&self, n: i32) {
+        unsafe { ffi::olm_model_set_n_threads(self.inner, n); }
+    }
+
     pub fn eval(&self, tokens: &[i32], n_past: i32, logits: &mut [f32]) -> i32 {
         unsafe {
             ffi::olm_model_eval(self.inner, tokens.as_ptr(), tokens.len() as i32, n_past, logits.as_mut_ptr())
@@ -691,17 +696,24 @@ pub struct AutoregressiveGenerator {
     params: SamplingParams,
     sampler: Sampler,
     n_past: i32,
+    n_threads: i32,
 }
 
 unsafe impl Send for AutoregressiveGenerator {}
 
 impl AutoregressiveGenerator {
     pub fn new(model_path: &str, params: SamplingParams) -> Result<Self, String> {
+        Self::with_threads(model_path, params, 1)
+    }
+
+    pub fn with_threads(model_path: &str, params: SamplingParams, n_threads: i32) -> Result<Self, String> {
         let cpath = std::ffi::CString::new(model_path).map_err(|e| e.to_string())?;
         let model = unsafe { ffi::olm_model_load(cpath.as_ptr()) };
         if model.is_null() {
             return Err("Failed to load model for inference".into());
         }
+
+        unsafe { ffi::olm_model_set_n_threads(model, n_threads); }
 
         let vocab = Vocab::load_from_model(model_path)
             .ok_or_else(|| "Failed to load vocabulary from model".to_string())?;
@@ -710,7 +722,12 @@ impl AutoregressiveGenerator {
         let sc: SamplerConfig = (&params).into();
         sampler.set_config(&sc);
 
-        Ok(Self { model, vocab, params, sampler, n_past: 0 })
+        Ok(Self { model, vocab, params, sampler, n_past: 0, n_threads })
+    }
+
+    pub fn set_n_threads(&mut self, n: i32) {
+        unsafe { ffi::olm_model_set_n_threads(self.model, n); }
+        self.n_threads = n;
     }
 
     fn model_eval(&self, tokens: &[i32], logits: &mut [f32]) -> Result<i32, String> {

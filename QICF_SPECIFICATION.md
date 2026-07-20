@@ -21,6 +21,7 @@ To make it easier for AI developers to process and build the project step-by-ste
 17. **[Part 22: Batch Processing & Sequence Management](spec/22_batch_processing.md)**: Multi-sequence batch manager for efficient encode/decode.
 18. **[Part 24: GGUF-to-QICF Conversion & Live-Training Pipeline](spec/24_gguf_qicf_conversion_training.md)**
 19. **[Part 25: Beta Inference Pipeline — Architecture & Implementation](spec/25_beta_inference_pipeline.md)**: Wiring the C inference engine into the Rust orchestrator, vocabulary loading from model, and autoregressive generation.
+20. **[Part 26: Multi-Threaded CPU Inference](spec/26_multi_threaded_inference.md)**: Thread pool architecture, parallelization strategy (matmul rows, attention heads, element-wise ops), barrier synchronization, and CLI integration.
 
 ## Design & Gap Discussions
 
