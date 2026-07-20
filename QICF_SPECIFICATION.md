@@ -22,6 +22,7 @@ To make it easier for AI developers to process and build the project step-by-ste
 18. **[Part 24: GGUF-to-QICF Conversion & Live-Training Pipeline](spec/24_gguf_qicf_conversion_training.md)**
 19. **[Part 25: Beta Inference Pipeline — Architecture & Implementation](spec/25_beta_inference_pipeline.md)**: Wiring the C inference engine into the Rust orchestrator, vocabulary loading from model, and autoregressive generation.
 20. **[Part 26: Multi-Threaded CPU Inference](spec/26_multi_threaded_inference.md)**: Thread pool architecture, parallelization strategy (matmul rows, attention heads, element-wise ops), barrier synchronization, and CLI integration.
+21. **[Part 27: Q6_K Quantization Bug Analysis & Fix](spec/27_q6k_quantization_bugfix.md)**: Root-cause analysis of NaN overflow caused by sign-magnitude vs. biased unsigned format incompatibility, and the fix implementation.
 
 ## Design & Gap Discussions
 
