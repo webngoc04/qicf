@@ -36,6 +36,7 @@ Knowledge Blocks in QICF are tagged with one of three primary functional domains
 
 We have prepared comprehensive documentation guides:
 
+* **[Release Roadmap](docs/roadmap.md)**: Development phases using the Greek alphabet sequence (Alpha, Beta, Gamma).
 * **[Build Guide](docs/build.md)**: Compiler options, CPU assembly kernels, Vulkan SDK setup, and build pipelines.
 * **[Installation & Usage](docs/install.md)**: Model loading, CLI reference, HTTP API hosting, and dashboard usage.
 * **[Developer Guide](docs/development.md)**: Source directory structure, B-Tree index specifications, and test suites.
@@ -72,38 +73,43 @@ We have prepared comprehensive documentation guides:
 
 ---
 
-## 6. Implementation Status — Beta
+## 6. Implementation Status & Roadmap
 
-### Core Inference Pipeline (New in v0.2)
+### 📦 Current Status: v0.2 Beta (Experimental)
 * **Real GGUF Model Loading & Inference**: Completed ✅ — The C inference engine (`olm_model_load`/`olm_model_eval`) runs real LLaMA-family models from GGUF files. Supports F32 and quantized weight formats with dequantization, RMS norm, RoPE, multi-head attention, SiLU FFN, KV cache, and output projection.
-* **Vocabulary Loading from Model**: Completed ✅ — Tokenizer metadata (BPE/SPM tokens, scores, BPE merge ranks, special token IDs) is loaded directly from GGUF model metadata. Supports both `<0x%02X>` and raw byte token conventions.
+* **Vocabulary Loading from Model**: Completed ✅ — Tokenizer metadata (BPE/SPM tokens, scores, BPE merge ranks, special token IDs) is loaded directly from GGUF model metadata.
 * **Autoregressive Generation**: Completed ✅ — Tokenization → model evaluation → sampling → detokenization pipeline is fully wired through the Rust orchestrator, using the C inference engine.
 * **SSE / OpenAI-Compatible Streaming**: Completed ✅ (Supports 17 advanced samplers and chat streams).
-
-### Existing Infrastructure
-* **Go Verifier & MCP Plugin System**: Completed ✅ (Integrates search consensus with Brave, Tavily, and Google CSE).
-* **QICF 3D Format**: Completed ✅ (Custom 3D spatial-knowledge format with B-Tree indexing, three-domain architecture).
 * **Vulkan GPU Backend**: Completed ✅ (7 compute pipelines: dequant, matmul, BVH build, ray query, attention, backward pass, software fallback).
 * **CPU Assembly Kernels**: Completed ✅ (x86 SSE→AMX, ARM NEON→SME, RISC-V RVV — 63+ assembly files).
-* **Performance Benchmark Harness**: Completed ✅ (CPU/memory cycle-accurate benchmarks; GPU Vulkan init detection).
-* **Live-Training CoW Persistence**: Completed ✅ (Snapshot, checksum, atomic disk commit, rollback, density compaction).
-
-### Known Limitations (pre-1.0)
-* GGUF→QICF conversion produces synthetic 3D projections; real model weight layout in QICF space is not yet validated for inference.
-* Quantized inference relies on CPU dequantization to F32; native quantized matmul on GPU is pipeline-ready but not yet wired at the orchestrator level.
-* GPU benchmark reports Vulkan device capability but does not yet run compute dispatch timing.
 
 ---
 
-## 7. Call for Contributors 🤝
+### 🗺️ Roadmap to v0.3 Gamma (Stable / Production Deployable)
+The project is currently **not ready for production deployment**. We plan to reach the **v0.3 Gamma** milestone before official deployment. The following tasks are required to get there:
 
-**OLLASM** is an ambitious research project aiming to challenge GGUF and traditional layer-based local inference. As the core maintainer, I have **limited time** to dedicate to this project, and the community's help is highly welcome!
+1. **🔒 Extensive Hardware Testing & QA**:
+   * Rigorous test suites for x86 AMX, ARM64 SME, and RISC-V RVV execution paths.
+   * Stability testing on diverse Vulkan-compatible GPUs.
+2. **🔌 Native Quantized GPU Matrix Multiplication**:
+   * Wire the native quantized matmul on GPU at the Rust orchestrator level (currently pipeline-ready in Vulkan but relies on CPU dequantization to F32).
+3. **📊 Real 3D Weight Layout Validation**:
+   * Validate real model weight layout in the QICF 3D spatial knowledge grid (currently GGUF→QICF conversion produces synthetic 3D projections).
+4. **⚙️ CI/CD & Automated Benchmarking**:
+   * Set up automated pipelines for Vulkan init detection and CPU/memory cycle-accurate benchmarks across targets.
 
-We are actively seeking contributions in the following areas:
-*   **Hardware Kernels**: Writing and optimizing assembly SIMD kernels (`kernels/asm/`) for ARM64 SME or RISC-V RVV.
+---
+
+## 7. Call for Co-Maintainers & Testers 🤝
+
+As the author, **I currently do not have the time to perform the extensive testing and hardware optimization required to bring this project to the Gamma milestone.**
+
+If you are passionate about local LLMs, systems programming, or GPU kernels, **we need your help to co-maintain and test this project!** We are actively looking for contributors in the following areas:
+
+*   **Testing & QA**: Running inference benchmarks on different CPUs (x86, ARM, RISC-V) and GPUs, submitting bug reports, and writing test cases.
 *   **Vulkan Shaders**: Optimizing ray-query bounds checks and GQA attention routing compute shaders (`kernels/glsl/`).
+*   **Hardware Kernels**: Optimizing and testing assembly SIMD kernels (`kernels/asm/`) for ARM64 SME or RISC-V RVV.
 *   **Rust Orchestrator**: Improving the OpenAI-compatible server performance, sequence batching, and gRPC client connection pooling.
-*   **Go MCP Plugins**: Adding more search consensus providers and ontology-based fact checkers.
 
 To dive deep into the math, file formats, and architecture details, please refer to our **[Consolidated Technical Specification & Architecture Manual](docs/CONSOLIDATED_SPECIFICATION.md)**.
 
