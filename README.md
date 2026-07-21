@@ -32,7 +32,59 @@ Knowledge Blocks in QICF are tagged with one of three primary functional domains
 
 ---
 
-## 4. Documentation Guides
+## 4. Quick Start & Installation (Linux Only)
+
+> [!WARNING]
+> **Platform Support**: Currently, OLLASM only supports running on **Linux** systems. Windows, macOS, and other platforms are not officially supported yet.
+
+Since the project is in the **v0.2 Beta** phase, it must be compiled from source. Follow these quick steps to build and run OLLASM:
+
+### Prerequisites
+Make sure you have installed:
+* GCC (C99 compiler)
+* Rust Toolchain (1.70.0+)
+* Go Compiler (1.20+)
+* Vulkan SDK (1.3+)
+
+### Step-by-Step Installation
+
+1. **Clone the repository**:
+   ```bash
+   git clone https://github.com/webngoc04/qicf.git
+   cd qicf
+   ```
+
+2. **Build the C Core library**:
+   ```bash
+   cd ollasm-core/src/core
+   make release
+   ```
+
+3. **Build the Go Plugins**:
+   ```bash
+   cd ../plugins
+   go build -buildmode=c-shared -o libollasm_plugins.so verifier.go
+   ```
+
+4. **Build the Rust Orchestrator CLI**:
+   ```bash
+   cd ../orchestrator
+   cargo build --release
+   ```
+   This will output the final `ollasm` executable in `ollasm-core/src/orchestrator/target/release/ollasm`.
+
+5. **Download a model & run**:
+   Download a LLaMA-family GGUF model (e.g. `llama-1b.gguf`), place it in the project root directory, and run:
+   ```bash
+   cd ../../../
+   ./ollasm-core/src/orchestrator/target/release/ollasm run --model llama-1b.gguf --prompt "Why is the sky blue?"
+   ```
+
+For detailed build configurations, hardware-specific flags, and CLI commands, refer to the **[Build Guide](docs/build.md)** and **[Installation & Usage Guide](docs/install.md)**.
+
+---
+
+## 5. Documentation Guides
 
 We have prepared comprehensive documentation guides:
 
@@ -47,7 +99,7 @@ We have prepared comprehensive documentation guides:
 
 ---
 
-## 5. Project Directory Structure
+## 6. Project Directory Structure
 
 ```text
 .
@@ -73,7 +125,7 @@ We have prepared comprehensive documentation guides:
 
 ---
 
-## 6. Implementation Status & Roadmap
+## 7. Implementation Status & Roadmap
 
 ### 📦 Current Status: v0.2 Beta (Experimental)
 * **Real GGUF Model Loading & Inference**: Completed ✅ — The C inference engine (`olm_model_load`/`olm_model_eval`) runs real LLaMA-family models from GGUF files. Supports F32 and quantized weight formats with dequantization, RMS norm, RoPE, multi-head attention, SiLU FFN, KV cache, and output projection.
@@ -100,7 +152,7 @@ The project is currently **not ready for production deployment**. We plan to rea
 
 ---
 
-## 7. Call for Co-Maintainers & Testers 🤝
+## 8. Call for Co-Maintainers & Testers 🤝
 
 As the author, **I currently do not have the time to perform the extensive testing and hardware optimization required to bring this project to the Gamma milestone.**
 
@@ -115,6 +167,6 @@ To dive deep into the math, file formats, and architecture details, please refer
 
 ---
 
-## 8. License
+## 9. License
 
 This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. Refer to the LICENSE file for details.
