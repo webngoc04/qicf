@@ -95,6 +95,20 @@ We have prepared comprehensive documentation guides:
 
 ---
 
-## 7. License
+## 7. Call for Contributors 🤝
+
+**OLLASM** is an ambitious research project aiming to challenge GGUF and traditional layer-based local inference. As the core maintainer, I have **limited time** to dedicate to this project, and the community's help is highly welcome!
+
+We are actively seeking contributions in the following areas:
+*   **Hardware Kernels**: Writing and optimizing assembly SIMD kernels (`kernels/asm/`) for ARM64 SME or RISC-V RVV.
+*   **Vulkan Shaders**: Optimizing ray-query bounds checks and GQA attention routing compute shaders (`kernels/glsl/`).
+*   **Rust Orchestrator**: Improving the OpenAI-compatible server performance, sequence batching, and gRPC client connection pooling.
+*   **Go MCP Plugins**: Adding more search consensus providers and ontology-based fact checkers.
+
+To dive deep into the math, file formats, and architecture details, please refer to our **[Consolidated Technical Specification & Architecture Manual](docs/CONSOLIDATED_SPECIFICATION.md)**.
+
+---
+
+## 8. License
 
 This project is licensed under the **GNU Affero General Public License v3 (AGPLv3)**. Refer to the LICENSE file for details.
