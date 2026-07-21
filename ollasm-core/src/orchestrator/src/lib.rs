@@ -3,6 +3,7 @@
 use std::ffi::CStr;
 
 fn cstr<'a>(p: *const std::ffi::c_char) -> &'a str {
+    if p.is_null() { return ""; }
     unsafe { CStr::from_ptr(p).to_str().unwrap_or("") }
 }
 
@@ -758,16 +759,6 @@ impl AutoregressiveGenerator {
 
         self.model_eval(&tokens, &mut logits)?;
         self.n_past += tokens.len() as i32;
-
-        // DEBUG: dump logit stats after first eval
-        {
-            let (mn, mx) = logits.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
-            let nan = logits.iter().filter(|v| v.is_nan()).count();
-            let argmax = logits.iter().enumerate().max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap()).map(|(i, _)| i as i32).unwrap_or(-1);
-            let first5: Vec<_> = logits.iter().take(5).collect();
-            eprintln!("DEBUG logits: min={} max={} nan={} first5={:?} argmax={}",
-                mn, mx, nan, first5, argmax);
-        }
 
         let mut output = Vec::new();
 

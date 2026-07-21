@@ -35,6 +35,24 @@ fn main() {
     for src in &c_sources {
         println!("cargo:rerun-if-changed={}", core_dir.join(src).display());
     }
+    println!("cargo:rerun-if-changed={}", root.join("proto/ollasm.proto").display());
+
+    // Track all assembly files
+    let asm_dirs = [
+        kern_dir.join("asm/x86"),
+        kern_dir.join("asm/arm"),
+        kern_dir.join("asm/riscv"),
+    ];
+    for dir in &asm_dirs {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().map_or(false, |e| e == "S") {
+                    println!("cargo:rerun-if-changed={}", path.display());
+                }
+            }
+        }
+    }
 
     build.flag("-O3");
     build.compile("ollasm_core_c");

@@ -276,7 +276,9 @@ static int64_t add_or_find_kv(struct olm_context *ctx, const char *key) {
         memset(&ctx->kv[id], 0, sizeof(ctx->kv[id]));
         return id;
     }
-    ctx->kv = realloc(ctx->kv, sizeof(struct olm_kv) * (ctx->n_kv + 1));
+    struct olm_kv *new_kv = realloc(ctx->kv, sizeof(struct olm_kv) * (ctx->n_kv + 1));
+    if (!new_kv) return -1;
+    ctx->kv = new_kv;
     memset(&ctx->kv[ctx->n_kv], 0, sizeof(struct olm_kv));
     ctx->kv[ctx->n_kv].key = strdup(key);
     return ctx->n_kv++;
@@ -288,7 +290,9 @@ int64_t olm_remove_key(struct olm_context *ctx, const char *key) {
     olm_free_kv(&ctx->kv[id]);
     memmove(&ctx->kv[id], &ctx->kv[id+1], sizeof(struct olm_kv) * (ctx->n_kv - id - 1));
     ctx->n_kv--;
-    ctx->kv = realloc(ctx->kv, sizeof(struct olm_kv) * ctx->n_kv);
+    struct olm_kv *new_kv = ctx->n_kv > 0 ? realloc(ctx->kv, sizeof(struct olm_kv) * ctx->n_kv) : NULL;
+    if (ctx->n_kv > 0 && !new_kv) return -1;
+    ctx->kv = new_kv;
     return id;
 }
 
@@ -375,7 +379,9 @@ void olm_set_kv(struct olm_context *ctx, const struct olm_context *src) {
 }
 
 void olm_add_tensor(struct olm_context *ctx, const struct olm_tensor_info_entry *tensor) {
-    ctx->tensors = realloc(ctx->tensors, sizeof(struct olm_tensor_info) * (ctx->n_tensors + 1));
+    struct olm_tensor_info *new_tensors = realloc(ctx->tensors, sizeof(struct olm_tensor_info) * (ctx->n_tensors + 1));
+    if (!new_tensors) return;
+    ctx->tensors = new_tensors;
     struct olm_tensor_info *info = &ctx->tensors[ctx->n_tensors];
     memset(info, 0, sizeof(*info));
     info->name = strdup(tensor->name);
@@ -745,6 +751,7 @@ struct olm_context *olm_init_from_buffer(const void *data, size_t size, struct o
     ctx->data_size = r.size - ctx->data_offset;
     if (!params.no_alloc) {
         ctx->data = malloc(ctx->data_size);
+        if (ctx->data_size > 0 && !ctx->data) { olm_free(ctx); return NULL; }
         if (ctx->data_size > 0)
             memcpy(ctx->data, r.data + ctx->data_offset, ctx->data_size);
     }
@@ -759,6 +766,7 @@ struct olm_context *olm_init_from_file(const char *fname, struct olm_init_params
     size_t size = ftell(f);
     fseek(f, 0, SEEK_SET);
     uint8_t *buffer = malloc(size);
+    if (!buffer) { fclose(f); return NULL; }
     if (fread(buffer, 1, size, f) != size) {
         free(buffer); fclose(f); return NULL;
     }

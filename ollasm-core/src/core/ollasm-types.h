@@ -172,12 +172,12 @@ typedef struct {
 } olm_block_q5_K;
 
 // Q6_K: 6-bit super-block, 6.5625 bpw
-// WARNING: d must be FIRST to match GGUF/ggml binary layout
+// WARNING: d must be LAST to match GGUF/ggml binary layout
 typedef struct {
-    olm_half d;
     uint8_t ql[OLM_QK_K / 2];
     uint8_t qh[OLM_QK_K / 4];
     int8_t  scales[OLM_QK_K / 16];
+    olm_half d;
 } olm_block_q6_K;
 
 // Intermediate Q8_K for dot products
