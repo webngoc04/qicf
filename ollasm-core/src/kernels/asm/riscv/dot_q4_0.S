@@ -51,46 +51,44 @@ vec_dot_q4_0_q8_0_rvv:
     vsub.vx v5, v5, t6              // h_i - 8
 
     // Process in 4 groups of 8 elements, accumulating into v0 (e32,m1)
-    // l[0..7] * y[0..7]
     vsetivli zero, 8, e16, m1, ta, ma
-    vsext.vf2 v8, v4                // v8 = l[0..7] as e16
-    vsext.vf2 v9, v2                // v9 = y[0..7] as e16
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v4
+    vsext.vf2 v9, v2
     vwmul.vv v10, v8, v9
-    vmv.v.i v0, 0
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vmv.v.v  v12, v10
 
-    // l[8..15] * y[8..15]
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v4, 8
+    vslidedown.vi v7, v2, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v4, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v2, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    // h[0..7] * y[16..23]
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v5
     vsext.vf2 v9, v3
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    // h[8..15] * y[24..31]
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v5, 8
+    vslidedown.vi v7, v3, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v5, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v3, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    // Reduce sum to scalar
-    vfredusum.vs v1, v0, v0
-    vfmv.f.s fa3, v1                // sumi as float
+    vmv.v.i  v14, 0
+    vredsum.vs v14, v12, v14
+    vmv.x.s  t4, v14
+    fcvt.s.w fa3, t4
 
     // result += sumi * d_x * d_y
     fmul.s  fa4, fa1, fa2
