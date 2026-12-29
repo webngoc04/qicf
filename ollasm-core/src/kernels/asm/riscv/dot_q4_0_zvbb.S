@@ -23,28 +23,28 @@ vec_dot_q4_0_q8_0_zvbb:
 
     // Pre-compute d_x * d_y for 4 blocks
     flh     ft0, 0(a1)
-    fcvt.s.h fs0, ft0
+    fcvt.s.h fa1, ft0
     flh     ft0, 0(a2)
-    fcvt.s.h fs1, ft0
-    fmul.s  ft0, fs0, fs1            // d_x0 * d_y0
+    fcvt.s.h fa5, ft0
+    fmul.s  ft0, fa1, fa5            // d_x0 * d_y0
 
     flh     ft1, 18(a1)
-    fcvt.s.h fs2, ft1
+    fcvt.s.h fa2, ft1
     flh     ft1, 34(a2)
-    fcvt.s.h fs3, ft1
-    fmul.s  ft1, fs2, fs3            // d_x1 * d_y1
+    fcvt.s.h fa6, ft1
+    fmul.s  ft1, fa2, fa6            // d_x1 * d_y1
 
     flh     ft2, 36(a1)
-    fcvt.s.h fs4, ft2
+    fcvt.s.h fa3, ft2
     flh     ft2, 68(a2)
-    fcvt.s.h fs5, ft2
-    fmul.s  ft2, fs4, fs5            // d_x2 * d_y2
+    fcvt.s.h fa7, ft2
+    fmul.s  ft2, fa3, fa7            // d_x2 * d_y2
 
     flh     ft3, 54(a1)
-    fcvt.s.h fs6, ft3
+    fcvt.s.h fa4, ft3
     flh     ft3, 102(a2)
-    fcvt.s.h fs7, ft3
-    fmul.s  ft3, fs6, fs7            // d_x3 * d_y3
+    fcvt.s.h ft5, ft3
+    fmul.s  ft3, fa4, ft5            // d_x3 * d_y3
 
     // === Block 0: x offset 2, y offset 2 ===
     addi    t2, a1, 2
@@ -77,45 +77,44 @@ vec_dot_q4_0_q8_0_zvbb:
     addi    t3, a2, 18
     vle8.v  v3, (t3)
 
-    // Dot product: l[0..7] * y[0..7]
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v4
     vsext.vf2 v9, v2
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vmv.v.i v0, 0
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vmv.v.v  v12, v10
 
-    // l[8..15] * y[8..15]
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v4, 8
+    vslidedown.vi v7, v2, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v4, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v2, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    // h[0..7] * y[16..23]
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v5
     vsext.vf2 v9, v3
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    // h[8..15] * y[24..31]
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v5, 8
+    vslidedown.vi v7, v3, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v5, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v3, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    vfredusum.vs v1, v0, v0
-    vfmv.f.s ft6, v1
+    vmv.v.i  v14, 0
+    vredsum.vs v14, v12, v14
+    vmv.x.s  t4, v14
+    fcvt.s.w ft6, t4
     fmul.s  ft6, ft6, ft0
     fadd.s  fa0, fa0, ft6
 
@@ -144,38 +143,41 @@ vec_dot_q4_0_q8_0_zvbb:
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v4
     vsext.vf2 v9, v2
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vmv.v.i v0, 0
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vmv.v.v  v12, v10
 
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v4, 8
+    vslidedown.vi v7, v2, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v4, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v2, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v5
     vsext.vf2 v9, v3
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v5, 8
+    vslidedown.vi v7, v3, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v5, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v3, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    vfredusum.vs v1, v0, v0
-    vfmv.f.s ft6, v1
+    vmv.v.i  v14, 0
+    vredsum.vs v14, v12, v14
+    vmv.x.s  t4, v14
+    fcvt.s.w ft6, t4
     fmul.s  ft6, ft6, ft1
     fadd.s  fa0, fa0, ft6
 
@@ -204,38 +206,41 @@ vec_dot_q4_0_q8_0_zvbb:
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v4
     vsext.vf2 v9, v2
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vmv.v.i v0, 0
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vmv.v.v  v12, v10
 
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v4, 8
+    vslidedown.vi v7, v2, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v4, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v2, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v5
     vsext.vf2 v9, v3
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v5, 8
+    vslidedown.vi v7, v3, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v5, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v3, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    vfredusum.vs v1, v0, v0
-    vfmv.f.s ft6, v1
+    vmv.v.i  v14, 0
+    vredsum.vs v14, v12, v14
+    vmv.x.s  t4, v14
+    fcvt.s.w ft6, t4
     fmul.s  ft6, ft6, ft2
     fadd.s  fa0, fa0, ft6
 
@@ -264,38 +269,41 @@ vec_dot_q4_0_q8_0_zvbb:
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v4
     vsext.vf2 v9, v2
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vmv.v.i v0, 0
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vmv.v.v  v12, v10
 
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v4, 8
+    vslidedown.vi v7, v2, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v4, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v2, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v5
     vsext.vf2 v9, v3
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v5, 8
+    vslidedown.vi v7, v3, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v5, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v3, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    vfredusum.vs v1, v0, v0
-    vfmv.f.s ft6, v1
+    vmv.v.i  v14, 0
+    vredsum.vs v14, v12, v14
+    vmv.x.s  t4, v14
+    fcvt.s.w ft6, t4
     fmul.s  ft6, ft6, ft3
     fadd.s  fa0, fa0, ft6
 
@@ -342,38 +350,41 @@ vec_dot_q4_0_q8_0_zvbb:
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v4
     vsext.vf2 v9, v2
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vmv.v.i v0, 0
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vmv.v.v  v12, v10
 
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v4, 8
+    vslidedown.vi v7, v2, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v4, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v2, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
     vsetivli zero, 8, e16, m1, ta, ma
     vsext.vf2 v8, v5
     vsext.vf2 v9, v3
-    vsetivli zero, 4, e32, m1, ta, ma
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
+    vsetivli zero, 8, e8, m1, ta, ma
+    vslidedown.vi v6, v5, 8
+    vslidedown.vi v7, v3, 8
     vsetivli zero, 8, e16, m1, ta, ma
-    vslidedown.vi v8, v5, 8
-    vsext.vf2 v8, v8
-    vslidedown.vi v9, v3, 8
-    vsext.vf2 v9, v9
-    vsetivli zero, 4, e32, m1, ta, ma
+    vsext.vf2 v8, v6
+    vsext.vf2 v9, v7
     vwmul.vv v10, v8, v9
-    vadd.vv  v0, v0, v10
+    vsetivli zero, 8, e32, m2, ta, ma
+    vadd.vv  v12, v12, v10
 
-    vfredusum.vs v1, v0, v0
-    vfmv.f.s fa3, v1
+    vmv.v.i  v14, 0
+    vredsum.vs v14, v12, v14
+    vmv.x.s  t4, v14
+    fcvt.s.w fa3, t4
 
     fmul.s  fa4, fa1, fa2
     fmul.s  fa3, fa3, fa4
